@@ -111,6 +111,101 @@ void r_quad(V3 a, V3 b, V3 c, V3 d, uint32_t argb, float shade)
     poly_world(p, 4, shade_col(argb, shade));
 }
 
+/* ---- quads texturizados ---- */
+static void fill_poly_tex(const float *sx, const float *sy, const float *iz, const float *uz, const float *vz, int n, const Tex *t, int shade)
+{
+    float ymin = 1e9f, ymax = -1e9f;
+    for (int i = 0; i < n; i++) {
+        if (sy[i] < ymin) ymin = sy[i];
+        if (sy[i] > ymax) ymax = sy[i];
+    }
+    int y0 = (int)ceilf(ymin - 0.5f), y1 = (int)floorf(ymax - 0.5f);
+    if (y0 < 0) y0 = 0;
+    if (y1 > RH - 1) y1 = RH - 1;
+    for (int y = y0; y <= y1; y++) {
+        float py = y + 0.5f, xl = 1e9f, xr = -1e9f, zl = 0, zr = 0, ul = 0, ur = 0, vl = 0, vr = 0;
+        for (int i = 0; i < n; i++) {
+            int j = i + 1 == n ? 0 : i + 1;
+            float ya = sy[i], yb = sy[j];
+            if ((ya <= py && yb > py) || (yb <= py && ya > py)) {
+                float k = (py - ya) / (yb - ya);
+                float x = sx[i] + k * (sx[j] - sx[i]);
+                float z = iz[i] + k * (iz[j] - iz[i]);
+                float u = uz[i] + k * (uz[j] - uz[i]);
+                float v = vz[i] + k * (vz[j] - vz[i]);
+                if (x < xl) { xl = x; zl = z; ul = u; vl = v; }
+                if (x > xr) { xr = x; zr = z; ur = u; vr = v; }
+            }
+        }
+        if (xr < xl) continue;
+        int xs = (int)ceilf(xl - 0.5f), xe = (int)floorf(xr - 0.5f);
+        if (xs < 0) xs = 0;
+        if (xe > RW - 1) xe = RW - 1;
+        if (xs > xe) continue;
+        float inv = xr > xl ? 1.0f / (xr - xl) : 0.0f;
+        float dz = (zr - zl) * inv, du = (ur - ul) * inv, dv = (vr - vl) * inv;
+        float off = (xs + 0.5f) - xl;
+        float z = zl + dz * off, u = ul + du * off, v = vl + dv * off;
+        uint32_t *fp = r_fb + y * RW + xs;
+        float *zp = zb + y * RW + xs;
+        for (int x = xs; x <= xe; x++, fp++, zp++, z += dz, u += du, v += dv) {
+            if (z <= *zp) continue;
+            float rz = 1.0f / z;
+            int tx = (int)(u * rz * t->w), ty = (int)(v * rz * t->h);
+            if (tx < 0) tx = 0; else if (tx >= t->w) tx = t->w - 1;
+            if (ty < 0) ty = 0; else if (ty >= t->h) ty = t->h - 1;
+            uint32_t c = t->px[ty * t->w + tx];
+            if ((c >> 24) < 128) continue;
+            *zp = z;
+            *fp = 0xFF000000u | (((c >> 16 & 255) * shade >> 8) << 16) | (((c >> 8 & 255) * shade >> 8) << 8) | ((c & 255) * shade >> 8);
+        }
+    }
+}
+
+void r_quad_tex(V3 a, V3 b, V3 c, V3 d, const Tex *mips, int nmip, float shade)
+{
+    V3 w[4] = { a, b, c, d };
+    static const float U[4] = { 0, 1, 1, 0 }, Vt[4] = { 0, 0, 1, 1 };
+    V3 in[4], out[8];
+    float iu[4], iv[4], ou[8], ov[8];
+    int m = 0;
+    for (int i = 0; i < 4; i++) { in[i] = to_cam(w[i]); iu[i] = U[i]; iv[i] = Vt[i]; }
+    /* escolha do mip: texels por pixel na tela */
+    float zavg = (in[0].z + in[1].z + in[2].z + in[3].z) * 0.25f;
+    if (zavg < NEAR) zavg = NEAR;
+    float lu = sqrtf((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z));
+    float lv = sqrtf((d.x - a.x) * (d.x - a.x) + (d.y - a.y) * (d.y - a.y) + (d.z - a.z) * (d.z - a.z));
+    float pu = FOCAL * lu / zavg, pv = FOCAL * lv / zavg;
+    int lvl = nmip - 1;
+    for (int i = 0; i < nmip; i++)
+        if (mips[i].w <= pu * 1.5f && mips[i].h <= pv * 1.5f) { lvl = i; break; }
+    for (int i = 0; i < 4; i++) {
+        int j = (i + 1) & 3;
+        V3 p = in[i], q = in[j];
+        int pin = p.z >= NEAR, qin = q.z >= NEAR;
+        if (pin) { out[m] = p; ou[m] = iu[i]; ov[m] = iv[i]; m++; }
+        if (pin != qin) {
+            float k = (NEAR - p.z) / (q.z - p.z);
+            V3 r = { p.x + k * (q.x - p.x), p.y + k * (q.y - p.y), NEAR };
+            out[m] = r; ou[m] = iu[i] + k * (iu[j] - iu[i]); ov[m] = iv[i] + k * (iv[j] - iv[i]); m++;
+        }
+    }
+    if (m < 3) return;
+    float sx[8], sy[8], iz[8], uz[8], vz[8];
+    for (int i = 0; i < m; i++) {
+        float inv = 1.0f / out[i].z;
+        sx[i] = RW * 0.5f + out[i].x * inv * FOCAL;
+        sy[i] = RH * 0.5f - out[i].y * inv * FOCAL;
+        iz[i] = inv; uz[i] = ou[i] * inv; vz[i] = ov[i] * inv;
+    }
+    float area = 0;                                    /* sinal da area na tela (y para baixo): >0 = voltada para a camera */
+    for (int i = 0; i < m; i++) { int j = i + 1 == m ? 0 : i + 1; area += sx[i] * sy[j] - sx[j] * sy[i]; }
+    if (area <= 0) return;
+    int sh = (int)(shade * 256.0f);
+    if (sh > 256) sh = 256;
+    fill_poly_tex(sx, sy, iz, uz, vz, m, &mips[lvl], sh);
+}
+
 void r_boxy(float cx, float y0, float cz, float hw, float h, float hd, float yaw, uint32_t argb)
 {
     float c = cosf(yaw), s = sinf(yaw);

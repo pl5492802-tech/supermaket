@@ -10,9 +10,15 @@ typedef struct { float x, y, z; } V3;
 
 extern uint32_t r_fb[RW * RH];
 
+/* textura ARGB; um produto usa varios niveis (mips[0] = maior) */
+typedef struct { int w, h; const uint32_t *px; } Tex;
+
 void r_camera(V3 pos, float yaw, float pitch);        /* yaw 0 = olhando para +z */
 void r_clear(uint32_t argb);
 void r_quad(V3 a, V3 b, V3 c, V3 d, uint32_t argb, float shade);
+/* quad texturizado (perspectiva correta, escolhe o mip pelo tamanho na tela). a=canto sup-esq, b=sup-dir, c=inf-dir, d=inf-esq
+   vistos de FORA; faces de costas sao descartadas. Texels com alfa < 128 sao transparentes. shade 0..1 */
+void r_quad_tex(V3 a, V3 b, V3 c, V3 d, const Tex *mips, int nmip, float shade);
 /* caixa girada em torno do eixo Y: centro (cx,cz), base y0, meia-largura hw, altura h, meia-profundidade hd */
 void r_boxy(float cx, float y0, float cz, float hw, float h, float hd, float yaw, uint32_t argb);
 void r_box(float x0, float y0, float z0, float x1, float y1, float z1, uint32_t argb);
