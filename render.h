@@ -18,4 +18,8 @@ void r_boxy(float cx, float y0, float cz, float hw, float h, float hd, float yaw
 void r_box(float x0, float y0, float z0, float x1, float y1, float z1, uint32_t argb);
 /* retangulo 2D em coordenadas virtuais 1280x720, com alfa */
 void r_rect(int x, int y, int w, int h, uint32_t argb);
+/* desenha uma imagem ARGB (alfa direto) w x h pixels do buffer no ponto (x,y) em coordenadas virtuais 1280x720; dim 256 = normal */
+void r_blit(const uint32_t *img, int w, int h, int x, int y, int dim);
+/* igual a r_blit, mas encolhe para dw x dh (coordenadas virtuais) */
+void r_blit_scaled(const uint32_t *img, int w, int h, int x, int y, int dw, int dh, int dim);
 #endif

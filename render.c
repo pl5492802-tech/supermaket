@@ -157,3 +157,63 @@ void r_rect(int x, int y, int w, int h, uint32_t argb)
             r_fb[j * RW + i] = 0xFF000000u | r << 16 | g << 8 | b;
         }
 }
+
+void r_blit(const uint32_t *img, int w, int h, int x, int y, int dim)
+{
+    int x0 = x / 2, y0 = y / 2;
+    for (int j = 0; j < h; j++) {
+        int dy = y0 + j;
+        if (dy < 0 || dy >= RH) continue;
+        for (int i = 0; i < w; i++) {
+            int dx = x0 + i;
+            if (dx < 0 || dx >= RW) continue;
+            uint32_t c = img[j * w + i], a = c >> 24;
+            if (!a) continue;
+            uint32_t sr = (c >> 16 & 255) * (uint32_t)dim >> 8, sg = (c >> 8 & 255) * (uint32_t)dim >> 8, sb = (c & 255) * (uint32_t)dim >> 8;
+            if (sr > 255) sr = 255;
+            if (sg > 255) sg = 255;
+            if (sb > 255) sb = 255;
+            uint32_t d = r_fb[dy * RW + dx], ia = 255 - a;
+            uint32_t r = (sr * a + (d >> 16 & 255) * ia) / 255;
+            uint32_t g = (sg * a + (d >> 8 & 255) * ia) / 255;
+            uint32_t b = (sb * a + (d & 255) * ia) / 255;
+            r_fb[dy * RW + dx] = 0xFF000000u | r << 16 | g << 8 | b;
+        }
+    }
+}
+
+/* como r_blit, mas reduz a imagem para dw x dh pixels virtuais (media de caixa, com alfa pre-multiplicado) */
+void r_blit_scaled(const uint32_t *img, int w, int h, int x, int y, int dw, int dh, int dim)
+{
+    int x0 = x / 2, y0 = y / 2, tw = dw / 2, th = dh / 2;
+    if (tw < 1 || th < 1) return;
+    for (int j = 0; j < th; j++) {
+        int dy = y0 + j;
+        if (dy < 0 || dy >= RH) continue;
+        int sy0 = j * h / th, sy1 = (j + 1) * h / th;
+        if (sy1 <= sy0) sy1 = sy0 + 1;
+        for (int i = 0; i < tw; i++) {
+            int dx = x0 + i;
+            if (dx < 0 || dx >= RW) continue;
+            int sx0 = i * w / tw, sx1 = (i + 1) * w / tw;
+            if (sx1 <= sx0) sx1 = sx0 + 1;
+            uint32_t sa = 0, sr = 0, sg = 0, sb = 0, cnt = (uint32_t)((sx1 - sx0) * (sy1 - sy0));
+            for (int sy = sy0; sy < sy1; sy++)
+                for (int sx = sx0; sx < sx1; sx++) {
+                    uint32_t c = img[sy * w + sx], a = c >> 24;
+                    sa += a; sr += (c >> 16 & 255) * a; sg += (c >> 8 & 255) * a; sb += (c & 255) * a;
+                }
+            if (!sa) continue;
+            uint32_t a = sa / cnt;
+            uint32_t cr = sr / sa * (uint32_t)dim >> 8, cg = sg / sa * (uint32_t)dim >> 8, cb = sb / sa * (uint32_t)dim >> 8;
+            if (cr > 255) cr = 255;
+            if (cg > 255) cg = 255;
+            if (cb > 255) cb = 255;
+            uint32_t d = r_fb[dy * RW + dx], ia = 255 - a;
+            uint32_t r = (cr * a + (d >> 16 & 255) * ia) / 255;
+            uint32_t g = (cg * a + (d >> 8 & 255) * ia) / 255;
+            uint32_t b = (cb * a + (d & 255) * ia) / 255;
+            r_fb[dy * RW + dx] = 0xFF000000u | r << 16 | g << 8 | b;
+        }
+    }
+}

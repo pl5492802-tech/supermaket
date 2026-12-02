@@ -1,6 +1,8 @@
 /* Supermercado 360: simulador de supermercado em 3D, primeira pessoa. */
 #include "game.h"
 #include "render.h"
+#include "lobby.h"
+#include "prod_img.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +10,7 @@
 
 #define EYE 1.65f
 #define NPROD 12
+#define NSHOP 8   /* produtos a venda agora; os 4 ultimos ficam para a proxima licenca */
 #define BOX_ITEMS 8
 #define TIER_MAX 8
 #define NSLOT 36
@@ -24,7 +27,7 @@ enum { CS_SHOP, CS_TOQUEUE, CS_QUEUE, CS_SERVED, CS_LEAVE };
 typedef struct { const char *nome; int custo; int mercado; uint32_t cor; } Prod;
 static const Prod PROD[NPROD] = {
     { "Leite", 120, 200, 0xFFEFF3FF },     { "Pao", 80, 150, 0xFFD9A25B },
-    { "Refrigerante", 110, 220, 0xFFD03030 }, { "Biscoito", 90, 180, 0xFFE0B030 },
+    { "Refrigerante", 110, 220, 0xFFD03030 }, { "Cereal", 150, 300, 0xFFE0A030 },
     { "Ovos", 150, 260, 0xFFF0E6C8 },      { "Suco", 130, 250, 0xFFF08A20 },
     { "Macarrao", 100, 190, 0xFFE8D060 },  { "Chocolate", 140, 280, 0xFF6B3A20 },
     { "Arroz", 200, 350, 0xFFF5F5F0 },     { "Feijao", 170, 300, 0xFF8A4A2A },
@@ -52,13 +55,14 @@ static Rect solid[16];
 static int nsolid;
 static int q[QMAX], qn;
 
-static int gs, money, day, level, served, is_open, carry, help_on;
+static int gs, money, day, level, served, is_open, carry;
 static int day_rev, day_cost, day_cust, day_rent;
 static float px, pz, yaw, pitch, clock_min, spawn_t, tsec, repeat_t, msg_t, dlt_t, look_t, look_yaw;
 static int dlt;
 static char msg[80];
 static int aim_k, aim_i, prev_held;
-static int term_sel, cart_n[NPROD], pay_chg, pay_due, pay_paid, pay_cust, pay_done;
+static int menu_sel;
+static int term_tab, term_sel, cart_n[NPROD], pay_chg, pay_due, pay_paid, pay_cust, pay_done;
 static float pay_t;
 static char pay_msg[80];
 static uint32_t seed = 12345u;
@@ -82,7 +86,7 @@ static void money_add(int v)
     dlt = dlt_t > 0 ? dlt + v : v;
     dlt_t = 2.5f;
 }
-static int unlocked(void) { int n = 4 + 2 * (level - 1); return n > NPROD ? NPROD : n; }
+static int unlocked(void) { int n = 4 + 2 * (level - 1); return n > NSHOP ? NSHOP : n; }
 
 /* ---------- geometria da loja ---------- */
 static void slot_pos(int s, float *cx, float *cy, float *cz)
@@ -343,7 +347,7 @@ void game_init(void)
     dlt_t = 0; look_t = 0;
     memset(cust, 0, sizeof cust);
     build_solids();
-    money = 50000; day = 1; level = 1; served = 0; carry = -1; help_on = 1;
+    money = 50000; day = 1; level = 1; served = 0; carry = -1;
     px = 8.0f; pz = 2.4f; yaw = 0.0f; pitch = 0.0f;
     gs = GS_TITLE; tsec = 0; msg_t = 0;
     memset(cart_n, 0, sizeof cart_n);
@@ -431,7 +435,6 @@ static void update_play(const PadIn *in, float dt, int pressed)
     if (!blocked(px, pz + mz, 0.3f)) pz += mz;
 
     find_aim();
-    if (pressed & K_Y) help_on = !help_on;
     repeat_t -= dt;
     int a_hit = (pressed & K_A) || ((in->held & K_A) && repeat_t <= 0.0f);
 
@@ -466,7 +469,7 @@ static void update_play(const PadIn *in, float dt, int pressed)
         }
         break; }
     case IK_TERM:
-        if (pressed & K_A) { gs = GS_TERM; term_sel = 0; }
+        if (pressed & K_A) { gs = GS_TERM; term_sel = 0; term_tab = 0; }
         break;
     case IK_SIGN:
         if (pressed & K_A) {
@@ -486,13 +489,21 @@ static void update_play(const PadIn *in, float dt, int pressed)
     }
 }
 
+static int level_need(int i) { return i < 4 ? 1 : 2 + (i - 4) / 2; }
+
 static void update_term(int pressed)
 {
-    int n = unlocked();
-    if (pressed & K_UP) term_sel = (term_sel + n - 1) % n;
-    if (pressed & K_DOWN) term_sel = (term_sel + 1) % n;
-    if ((pressed & K_A) || (pressed & K_RIGHT)) { if (cart_n[term_sel] < 9) cart_n[term_sel]++; }
-    if ((pressed & K_X) || (pressed & K_LEFT)) { if (cart_n[term_sel] > 0) cart_n[term_sel]--; }
+    int n = unlocked(), sel = term_sel;
+    if ((pressed & K_RB) && term_tab < 3) term_tab++;
+    if ((pressed & K_LB) && term_tab > 0) term_tab--;
+    if (term_tab != 0) { if (pressed & K_B) gs = GS_PLAY; return; }   /* Licencas / Moveis / Loja: em breve */
+    if ((pressed & K_LEFT) && sel % 4 > 0) sel--;
+    if ((pressed & K_RIGHT) && sel % 4 < 3) sel++;
+    if (pressed & K_UP) sel -= 4;
+    if (pressed & K_DOWN) sel += 4;
+    if (sel >= 0 && sel < n) term_sel = sel;
+    if (pressed & K_A) { if (cart_n[term_sel] < 9) cart_n[term_sel]++; }
+    if (pressed & K_X) { if (cart_n[term_sel] > 0) cart_n[term_sel]--; }
     if (pressed & K_B) gs = GS_PLAY;
     if (pressed & K_Y) {
         int total = 0, boxes = 0;
@@ -555,7 +566,13 @@ int game_update(const PadIn *in, float dt)
     if (pressed & K_BACK) return 0;
 
     if (gs == GS_TITLE) {
-        if (pressed & (K_A | K_START)) gs = GS_PLAY;
+        if (pressed & K_UP) menu_sel = (menu_sel + 3) % 4;
+        if (pressed & K_DOWN) menu_sel = (menu_sel + 1) % 4;
+        if (pressed & K_START) menu_sel = 0;
+        if (pressed & (K_A | K_START)) {
+            if (menu_sel == 0) gs = GS_PLAY;
+            else say("Em breve!");
+        }
         return 1;
     }
     /* relogio e clientes continuam durante terminal e pagamento */
@@ -780,37 +797,149 @@ static void draw_hud(void)
         plat_text(28, 690, 1, 0xFFFFE070, b);
     }
     if (msg_t > 0) text_c(640, 560, 1, 0xFFFFFF80, msg);
-    if (help_on) {
-        r_rect(884, 16, 380, 190, 0x90000000);
-        plat_text(896, 22, 1, 0xFFFFE070, "CONTROLES");
-        plat_text(896, 46, 1, 0xFFFFFFFF, "Analogico E: andar (RT corre)");
-        plat_text(896, 70, 1, 0xFFFFFFFF, "Analogico D: olhar");
-        plat_text(896, 94, 1, 0xFFFFFFFF, "A: usar / pegar / colocar");
-        plat_text(896, 118, 1, 0xFFFFFFFF, "B: soltar caixa");
-        plat_text(896, 142, 1, 0xFFFFFFFF, "< > na prateleira: preco");
-        plat_text(896, 166, 1, 0xFFFFFFFF, "Y: esconder ajuda  BACK: sair");
-    }
 }
 
+static uint32_t col_dim(uint32_t c, int dim)
+{
+    uint32_t r = (c >> 16 & 255) * (uint32_t)dim >> 8, g = (c >> 8 & 255) * (uint32_t)dim >> 8, b = (c & 255) * (uint32_t)dim >> 8;
+    return 0xFF000000u | (r > 255 ? 255 : r) << 16 | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b);
+}
+
+/* produtos sem foto: pacote simples na cor do produto (area de 128x128 virtuais) */
+static void draw_icon(int prod, int x, int y, int dim)
+{
+    uint32_t c = PROD[prod].cor;
+    r_rect(x + 30, y + 22, 68, 90, col_dim(c, dim * 3 / 4));
+    r_rect(x + 30, y + 22, 68, 16, col_dim(c, dim));
+    r_rect(x + 38, y + 56, 52, 34, col_dim(0xFFF4F4F4, dim));
+    r_rect(x + 46, y + 64, 36, 18, col_dim(c, dim));
+}
+
+static void draw_frame(int x, int y, int w, int h, int t, uint32_t c)
+{
+    r_rect(x, y, w, t, c); r_rect(x, y + h - t, w, t, c);
+    r_rect(x, y, t, h, c); r_rect(x + w - t, y, t, h, c);
+}
+
+static void text_r(int rx, int y, int sc, uint32_t col, const char *s)
+{
+    plat_text(rx - (int)strlen(s) * 10 * sc, y, sc, col, s);
+}
+
+/* carrinho de compras desenhado com retangulos (icone do titulo) */
+static void draw_cart_icon(int x, int y, uint32_t c)
+{
+    r_rect(x, y + 4, 14, 4, c);
+    r_rect(x + 12, y + 4, 4, 8, c);
+    r_rect(x + 14, y + 12, 36, 4, c);
+    r_rect(x + 18, y + 16, 28, 4, c);
+    r_rect(x + 20, y + 20, 24, 4, c);
+    r_rect(x + 46, y + 4, 4, 12, c);
+    r_rect(x + 22, y + 30, 8, 8, c); r_rect(x + 38, y + 30, 8, 8, c);
+}
+
+/* tela de compras (estilo loja): cartoes de produtos a esquerda, carrinho a direita */
 static void draw_term(void)
 {
     char b[160];
-    r_rect(240, 90, 800, 540, 0xE0102030);
-    text_c(640, 104, 2, 0xFF60E0FF, "PEDIDOS - ATACADO");
-    int n = unlocked(), total = 0;
-    for (int i = 0; i < n; i++) {
-        int y = 160 + i * 34;
-        uint32_t col = i == term_sel ? 0xFFFFFF60 : 0xFFFFFFFF;
-        snprintf(b, sizeof b, "%s%-14s  %s/caixa  (%d itens)", i == term_sel ? "> " : "  ", PROD[i].nome, rs(PROD[i].custo * BOX_ITEMS), BOX_ITEMS);
-        plat_text(264, y, 1, col, b);
-        snprintf(b, sizeof b, "x%d", cart_n[i]);
-        plat_text(960, y, 1, col, b);
+    int n = unlocked(), total = 0, ncart = 0;
+    for (int i = 0; i < NPROD; i++) { total += cart_n[i] * PROD[i].custo * BOX_ITEMS; ncart += cart_n[i] > 0; }
+
+    r_rect(0, 0, 1280, 720, 0xB0000000);                       /* escurece a loja ao fundo */
+    r_rect(24, 14, 1232, 692, 0xFF0A0F18);                     /* moldura do monitor */
+    r_rect(34, 22, 1212, 676, 0xFF0B1B3A);                     /* tela */
+    r_rect(34, 22, 1212, 62, 0xFF0F4FB8);                      /* barra azul do titulo */
+    r_rect(34, 82, 1212, 3, 0xFF2F7BEF);
+    draw_cart_icon(56, 34, 0xFFFFFFFF);
+    plat_text(124, 36, 3, 0xFFFFFFFF, term_tab == 1 ? "LICENCAS" : term_tab == 2 ? "MOVEIS" : term_tab == 3 ? "LOJA" : "COMPRAS");
+    r_rect(1184, 32, 50, 44, 0xFFE02828);                      /* botao fechar (B) */
+    plat_text(1196, 42, 2, 0xFFFFFFFF, "B");
+
+    {
+        static const char *const tab_nome[4] = { "Compras", "Licencas", "Moveis", "Loja" };
+        for (int t = 0; t < 4; t++) {
+            int tx = 54 + t * 204;
+            r_rect(tx, 94, 194, 38, t == term_tab ? 0xFF1E88FF : 0xFF182C50);
+            draw_frame(tx, 94, 194, 38, 2, t == term_tab ? 0xFF7CC0FF : 0xFF2A4A80);
+            text_c(tx + 97, 103, 1, t == term_tab ? 0xFFFFFFFF : 0xFFB0C8E0, tab_nome[t]);
+        }
     }
-    for (int i = 0; i < NPROD; i++) total += cart_n[i] * PROD[i].custo * BOX_ITEMS;
-    snprintf(b, sizeof b, "Total: %s   Dinheiro: %s   Saldo apos a compra: %s", rs(total), rs(money), rs(money - total));
-    text_c(640, 540, 1, money - total >= 0 ? 0xFFFFFFFF : 0xFFFF7070, b);
-    text_c(640, 576, 1, 0xFFC0C0C0, "Cima/Baixo: escolher   A ou >: +1 caixa   X ou <: -1   Y: comprar   B: sair");
-    if (msg_t > 0) text_c(640, 600, 1, 0xFFFFFF80, msg);
+    if (term_tab != 0) {
+        r_rect(54, 142, 1178, 482, 0xFF0A1E44);
+        draw_frame(54, 142, 1178, 482, 3, 0xFF2F7BEF);
+        text_c(643, 340, 2, 0xFFFFFFFF, term_tab == 1 ? "LICENCAS" : term_tab == 2 ? "MOVEIS" : "LOJA");
+        text_c(643, 396, 1, 0xFF9DB6D8, "Em breve");
+        r_rect(34, 640, 1212, 3, 0xFF1A3A70);
+        r_rect(56, 656, 44, 28, 0xFF30B040); r_rect(62, 662, 32, 16, 0xFF68E070);
+        plat_text(112, 656, 2, 0xFFFFFFFF, rs(money));
+        snprintf(b, sizeof b, "Dia %d   %02d:%02d", day, (int)clock_min / 60, (int)clock_min % 60);
+        text_r(1222, 656, 2, 0xFFFFFFFF, b);
+        return;
+    }
+
+    const int GX = 54, GY = 142, CW = 180, CH = 232, GAP = 12;
+    for (int i = 0; i < NSHOP; i++) {
+        int col = i % 4, row = i / 4;
+        int cx = GX + col * (CW + GAP), cy = GY + row * (CH + 8);
+        int ok = i < n, sel = ok && i == term_sel;
+        r_rect(cx, cy, CW, CH, sel ? 0xFF1A3E78 : ok ? 0xFF102A52 : 0xFF0D1A30);
+        draw_frame(cx, cy, CW, CH, sel ? 4 : 2, sel ? 0xFFFFE070 : ok ? 0xFF2A5AA0 : 0xFF1A2A44);
+        text_c(cx + CW / 2, cy + 5, 1, ok ? 0xFFFFFFFF : 0xFF707880, PROD[i].nome);
+        int ix = cx + (CW - PROD_IMG_S * 2) / 2, iy = cy + 34;
+        if (i < PROD_IMG_N) r_blit(prod_img[i], PROD_IMG_S, PROD_IMG_S, ix, iy, ok ? 256 : 60);
+        else draw_icon(i, cx + (CW - 128) / 2, iy - 14, ok ? 256 : 60);
+        if (ok) {
+            snprintf(b, sizeof b, "%s/caixa", rs(PROD[i].custo * BOX_ITEMS));
+            text_c(cx + CW / 2, cy + 166, 1, 0xFFFFFFFF, b);
+            int qy = cy + CH - 38;
+            r_rect(cx + 14, qy, 30, 22, 0xFF0A1630); draw_frame(cx + 14, qy, 30, 22, 2, 0xFF3A6AB0);
+            r_rect(cx + 22, qy + 10, 14, 3, 0xFFFFFFFF);                       /* - */
+            r_rect(cx + 44, qy, 44, 22, 0xFF0A1630);
+            snprintf(b, sizeof b, "%d", cart_n[i]);
+            text_c(cx + 66, qy + 2, 1, 0xFFFFFFFF, b);
+            r_rect(cx + 88, qy, 30, 22, 0xFF0A1630); draw_frame(cx + 88, qy, 30, 22, 2, 0xFF3A6AB0);
+            r_rect(cx + 96, qy + 10, 14, 3, 0xFFFFFFFF); r_rect(cx + 102, qy + 4, 3, 14, 0xFFFFFFFF); /* + */
+            r_rect(cx + 124, qy, 44, 22, cart_n[i] > 0 ? 0xFF1E88FF : 0xFF2A4A7A);
+            text_c(cx + 146, qy + 2, 1, 0xFFFFFFFF, "A");
+        } else {
+            snprintf(b, sizeof b, "Nivel %d", level_need(i));
+            text_c(cx + CW / 2, cy + CH - 36, 1, 0xFF8090A0, b);
+        }
+    }
+
+    /* painel do carrinho */
+    const int PX = 836, PY = 142, PW = 396, PH = 482;
+    r_rect(PX, PY, PW, PH, 0xFF0A1E44);
+    draw_frame(PX, PY, PW, PH, 3, 0xFF2F7BEF);
+    r_rect(PX + 3, PY + 3, PW - 6, 52, 0xFF123F86);
+    draw_cart_icon(PX + 14, PY + 10, 0xFFFFFFFF);
+    plat_text(PX + 76, PY + 16, 1, 0xFFFFFFFF, "Carrinho de Compras");
+    int ly = PY + 66, shown = 0;
+    for (int i = 0; i < NPROD; i++) {
+        if (cart_n[i] <= 0) continue;
+        if (i < PROD_IMG_N) r_blit_scaled(prod_img[i], PROD_IMG_S, PROD_IMG_S, PX + 14, ly, 28, 28, 256);
+        else r_rect(PX + 16, ly + 2, 24, 24, PROD[i].cor);
+        plat_text(PX + 52, ly + 4, 1, 0xFFFFFFFF, PROD[i].nome);
+        snprintf(b, sizeof b, "x%d", cart_n[i]);
+        plat_text(PX + 196, ly + 4, 1, 0xFFFFFFFF, b);
+        text_r(PX + PW - 14, ly + 4, 1, 0xFFFFFFFF, rs(cart_n[i] * PROD[i].custo * BOX_ITEMS));
+        ly += 32; shown++;
+    }
+    if (!shown) text_c(PX + PW / 2, PY + 200, 1, 0xFF7088A8, "Carrinho vazio");
+    r_rect(PX + 14, PY + PH - 150, PW - 28, 3, 0xFFFFFFFF);
+    plat_text(PX + 14, PY + PH - 134, 2, 0xFFFFFFFF, "Total:");
+    text_r(PX + PW - 14, PY + PH - 134, 2, total > money ? 0xFFFF7070 : 0xFFFFFFFF, rs(total));
+    r_rect(PX + 14, PY + PH - 84, PW - 28, 60, ncart ? 0xFF22C020 : 0xFF2A6A2A);
+    text_c(PX + PW / 2, PY + PH - 66, 1, 0xFFFFFFFF, "Confirmar Pedido  (Y)");
+
+    /* rodape: dinheiro e hora */
+    r_rect(34, 640, 1212, 3, 0xFF1A3A70);
+    r_rect(56, 656, 44, 28, 0xFF30B040); r_rect(62, 662, 32, 16, 0xFF68E070);
+    snprintf(b, sizeof b, "%s", rs(money));
+    plat_text(112, 656, 2, 0xFFFFFFFF, b);
+    snprintf(b, sizeof b, "Dia %d   %02d:%02d", day, (int)clock_min / 60, (int)clock_min % 60);
+    text_r(1222, 656, 2, 0xFFFFFFFF, b);
+    if (msg_t > 0) text_c(PX + PW / 2, PY + PH + 8, 1, 0xFFFFFF80, msg);
 }
 
 static void draw_pay(void)
@@ -853,16 +982,22 @@ void game_draw(void)
 {
     draw_world();
     if (gs == GS_TITLE) {
-        r_rect(240, 180, 800, 330, 0xB0000000);
-        text_c(640, 200, 3, 0xFFFFE070, "SUPERMERCADO 360");
-        text_c(640, 290, 1, 0xFFFFFFFF, "Abasteca as prateleiras, defina os precos e atenda os clientes!");
-        text_c(640, 330, 1, 0xFFC0C0C0, "1) Va ao computador (direita, no fundo) e compre caixas");
-        text_c(640, 360, 1, 0xFFC0C0C0, "2) Pegue a caixa (A) e encha as prateleiras (segure A)");
-        text_c(640, 390, 1, 0xFFC0C0C0, "3) Abra a loja na placa da porta e passe as compras no caixa");
-        text_c(640, 450, 2, 0xFFFFFFFF, "Aperte A para comecar");
+        static const int BTN[4][4] = { { 423, 285, 438, 95 }, { 429, 396, 427, 90 }, { 429, 501, 427, 84 }, { 429, 597, 427, 84 } };
+        memcpy(r_fb, lobby_img, sizeof lobby_img);
+        const int *k = BTN[menu_sel];
+        uint32_t al = (uint32_t)(190.0f + 65.0f * sinf(tsec * 6.0f));
+        uint32_t cb = al << 24 | 0x00FFE070;
+        r_rect(k[0], k[1], k[2], k[3], 0x38FFFFFF);
+        r_rect(k[0] - 6, k[1] - 6, k[2] + 12, 6, cb);
+        r_rect(k[0] - 6, k[1] + k[3], k[2] + 12, 6, cb);
+        r_rect(k[0] - 6, k[1], 6, k[3], cb);
+        r_rect(k[0] + k[2], k[1], 6, k[3], cb);
+        r_rect(0, 692, 1280, 28, 0xA0000000);
+        text_c(640, 696, 1, 0xFFFFFFFF, "Cima/Baixo: escolher     A: selecionar     BACK: sair");
+        if (msg_t > 0) text_c(640, 650, 1, 0xFFFFFF80, msg);
         return;
     }
-    draw_hud();
+    if (gs != GS_TERM) draw_hud();
     if (gs == GS_TERM) draw_term();
     if (gs == GS_PAY) draw_pay();
     if (gs == GS_SUMMARY) draw_summary();
@@ -887,4 +1022,5 @@ void game_test_lineup(void)
 }
 int game_test_slotcount(int s) { return slot[s].count; }
 void game_test_cheat_clock(float m) { clock_min = m; }
+void game_test_term(int lv) { level = lv; gs = GS_TERM; term_sel = 4; term_tab = 0; }
 #endif
