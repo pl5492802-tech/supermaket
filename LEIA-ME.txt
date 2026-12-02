@@ -1,0 +1,20 @@
+DUBLAGEM DOS CLIENTES - SUPERMARKET 360
+
+Clipes de voz em portugues brasileiro (WAV), gerados a partir das falas enviadas:
+- cliente_feminina_preco.wav — reclamacao de preco alto.
+- cliente_masculino_preco.wav — reclamacao de preco alto.
+- cliente_feminina_nao_encontrou.wav — produto nao encontrado.
+- cliente_masculino_nao_encontrou.wav — produto nao encontrado.
+- cliente_feminina_caixa.wav — fala no caixa.
+- cliente_masculino_caixa.wav — fala no caixa.
+
+Nao foram adicionadas falas de saudacao, agradecimento ou despedida.
+IMPORTANTE: os arquivos WAV estao organizados nesta pasta, mas o codigo do jogo
+ainda nao conecta esses arquivos aos eventos dos NPCs; portanto, eles nao tocam
+automaticamente durante a partida.
+
+REGRA DE PRECO:
+Os clientes so compram um produto quando o preco da prateleira e igual ou inferior
+ao preco medio de mercado cadastrado para aquele produto. Se estiver acima, recusam
+o item e exibem uma reclamacao na mensagem do jogo. Se nao comprarem nenhum item,
+vao embora; se tiverem outros itens com preco aceitavel, continuam as compras.
