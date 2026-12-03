@@ -13,6 +13,8 @@ extern uint32_t r_fb[RW * RH];
 /* textura ARGB; um produto usa varios niveis (mips[0] = maior) */
 typedef struct { int w, h; const uint32_t *px; } Tex;
 
+int  r_project(V3 p, float *sx, float *sy, float *iz);   /* ponto do mundo -> pixel 640x360 (0 = atras da camera) */
+float r_depth_inv(int x, int y);                           /* 1/z desenhado no pixel (maior = mais perto; 0 = nada) */
 void r_camera(V3 pos, float yaw, float pitch);        /* yaw 0 = olhando para +z */
 void r_clear(uint32_t argb);
 void r_quad(V3 a, V3 b, V3 c, V3 d, uint32_t argb, float shade);

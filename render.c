@@ -312,3 +312,23 @@ void r_blit_scaled(const uint32_t *img, int w, int h, int x, int y, int dw, int 
         }
     }
 }
+
+/* Projeta um ponto do mundo na tela do buffer 640x360 usando a camera atual. Devolve 0 se estiver atras da camera.
+   iz = 1/profundidade (o mesmo valor guardado no z-buffer: maior = mais perto). */
+int r_project(V3 p, float *sx, float *sy, float *iz)
+{
+    V3 c = to_cam(p);
+    if (c.z < NEAR) return 0;
+    float inv = 1.0f / c.z;
+    *sx = RW * 0.5f + c.x * inv * FOCAL;
+    *sy = RH * 0.5f - c.y * inv * FOCAL;
+    *iz = inv;
+    return 1;
+}
+
+/* 1/profundidade do que o renderizador por software desenhou naquele pixel (0 = ceu/nada). */
+float r_depth_inv(int x, int y)
+{
+    if (x < 0 || y < 0 || x >= RW || y >= RH) return 0.0f;
+    return zb[y * RW + x];
+}

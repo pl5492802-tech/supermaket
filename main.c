@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "avatares.h"
 #include "game.h"
 #include "render.h"
 #include "sprite_shaders.h"
@@ -65,6 +66,14 @@ static int gfx_open(void)
     xsdk_gpu_depth_stencil_state(&profundidade, &(const XsdkDepthStencil){ .depth_test = false });
     xsdk_gpu_raster_state(&raster, &(const XsdkRaster){ .cull = XSDK_CULL_NONE });
     return 1;
+}
+
+/* devolve a GPU ao estado que o quadro do jogo usa (os avatares mudam depth e blend) */
+static void gfx_restaurar_estado(void)
+{
+    xsdk_gpu_set_blend(&mistura);
+    xsdk_gpu_set_depth_stencil(&profundidade);
+    xsdk_gpu_set_raster(&raster);
 }
 
 /* sobe o buffer do jogo para a textura e o desenha cobrindo a tela toda */
@@ -135,6 +144,7 @@ int main(void)
         return 1;
     }
     game_init();
+    avatares_init();
     uint64_t antes = 0;
     KeQuerySystemTime(&antes);
     for (uint32_t quadro = 0;; quadro++) {
@@ -145,6 +155,7 @@ int main(void)
         PadIn in;
         ler_controle(&in);
         if (!game_update(&in, dt)) break;
+        avatares_update(dt);
 
         uint32_t endereco;
         if (!NT_SUCCESS(xsdk_present_begin(&endereco, 5000))) break;
@@ -152,6 +163,8 @@ int main(void)
         ntextos = 0;
         game_draw();
         gfx_present_fb(quadro, largura, altura);
+        avatares_draw();
+        gfx_restaurar_estado();
         for (int i = 0; i < ntextos; i++)
             xsdk_text_draw(textos[i].x + ((int)largura - 1280) / 2, textos[i].y + ((int)altura - 720) / 2,
                            (uint32_t)textos[i].esc, textos[i].cor, textos[i].s);
@@ -159,6 +172,7 @@ int main(void)
         xsdk_present_end();
     }
     xsdk_present_close();
+    avatares_shutdown();
     xsdk_text_close();
     xsdk_gpu_close();
     return 0;

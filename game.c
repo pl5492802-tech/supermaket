@@ -19,6 +19,7 @@
 #include "choco_tex.h"
 #include "jogador1_tex.h"
 #include "jogador2_tex.h"
+#include "avatares.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -88,6 +89,7 @@ static int dlt;
 static char msg[80];
 static int aim_k, aim_i, prev_held;
 static float shelf_x[12], shelf_z[12], preview_x, preview_z;
+static float shelf_side_offset; /* ajuste lateral com LB/RB durante o posicionamento */
 static int shelf_placed[12], shelf_carried = -1;
 static int shelf_package_on[12];
 static float shelf_package_x[12], shelf_package_z[12];
@@ -150,10 +152,13 @@ static int unlocked(void)
 /* ---------- geometria da loja ---------- */
 static void slot_pos(int s, float *cx, float *cy, float *cz)
 {
-    int u = s / 3, t = s % 3, row = u / 4, col = u % 4;
-    *cx = 2.0f + col * 2.7f + 1.2f;
+    int u = s / 3, t = s % 3;
+    /* A interacao acompanha a prateleira onde ela foi realmente colocada.
+       Antes, o alvo ficava preso as coordenadas iniciais (2,5), mesmo apos
+       mover o movel com LB/RB ou posiciona-lo em outro ponto da loja. */
+    *cx = shelf_x[u] + 1.2f;
     *cy = 0.12f + t * 0.62f + 0.2f;
-    *cz = 5.0f + row * 2.6f;
+    *cz = shelf_z[u] + 0.3f;
 }
 
 static void build_solids(void)
@@ -174,6 +179,18 @@ static void build_solids(void)
 static int blocked(float x, float z, float r)
 {
     if (x < -3.0f + r || x > 19.0f - r || z < -24.0f + r || z > 12.0f - r) return 1;
+
+    /* Colisao das paredes da loja. A fachada frontal fica aberta somente
+       no vao da porta (x=7..9); as laterais e o fundo sao fechados. */
+    if (x < 0.0f + r || x > 16.0f - r) {
+        if (z >= 0.0f - r && z <= 12.0f + r) return 1;
+    }
+    if (z > 12.0f - r && z < 12.35f + r && x > 0.0f - r && x < 16.0f + r) return 1;
+    if (z < 0.0f + r && z > -0.35f - r) {
+        if (x < 7.0f + r || x > 9.0f - r) return 1;
+        /* A viga superior da porta ocupa a faixa acima de 2,4 m.
+           O personagem tem altura fixa e nao pode saltar/subir ate ela. */
+    }
     for (int i = 0; i < nsolid; i++)
         if (x > solid[i].x0 - r && x < solid[i].x1 + r && z > solid[i].z0 - r && z < solid[i].z1 + r) return 1;
     return 0;
@@ -207,7 +224,17 @@ static int spot_has(float x, float z, int upper)
     return 0;
 }
 
-static void deliver(int prod)
+static int delivery_slots_free(void)
+{
+    int free_count = 0;
+    for (int k = 0; k < 24; k++) {
+        float x, z, ty; spot_pos(k, &x, &z, &ty);
+        if (!spot_has(x, z, k >= 16)) free_count++;
+    }
+    return free_count;
+}
+
+static int deliver(int prod)
 {
     for (int k = 0; k < 24; k++) {
         float x, z, ty;
@@ -215,10 +242,10 @@ static void deliver(int prod)
         int upper = k >= 16;
         if (spot_has(x, z, upper)) continue;
         if (upper && !spot_has(x, z, 0)) continue;
-        box_spawn(prod, BOX_ITEMS, x, z, ty + 2.6f, ty);
-        return;
+        return box_spawn(prod, BOX_ITEMS, x, z, ty + 2.6f, ty) >= 0;
     }
-    box_spawn(prod, BOX_ITEMS, 14.6f, 4.6f, 2.6f, 0.0f);
+    /* Sem posicao livre: nunca empilhar caixas no mesmo ponto. */
+    return 0;
 }
 
 /* gravidade das caixas: caem ate o chao ou ate a caixa de baixo */
@@ -420,7 +447,8 @@ static void new_day(void)
 
 static void multiplayer_update(void)
 {
-    if (rede_estado() != R_JOGANDO) { remote_player_valid = 0; multiplayer_frames = 0; return; }
+    if (rede_estado() != R_JOGANDO) { remote_player_valid = 0; multiplayer_frames = 0; avatares_rede_reset(); return; }
+    avatares_rede_update();
     if (gs == GS_PLAY && (++multiplayer_frames % 6) == 0) {
         unsigned int x = (unsigned int)clampf(px * 100.0f, 0.0f, 65535.0f);
         unsigned int z = (unsigned int)clampf(pz * 100.0f, 0.0f, 65535.0f);
@@ -433,6 +461,7 @@ static void multiplayer_update(void)
     }
     RedeMsg m;
     while (rede_receber(&m)) {
+        if (avatares_rede_msg(&m)) continue;
         if (m.tipo == MSG_PLAYER_STATE) {
             unsigned int x = ((unsigned int)(m.acao & 255) << 8) | (unsigned int)(m.slot & 255);
             unsigned int z = (m.seed >> 16) & 0xFFFFu;
@@ -667,13 +696,17 @@ static void start_payment(Cust *c)
     pay_done = 0; pay_t = 0; pay_msg[0] = 0;
     if (c->card) { pay_paid = c->total; pay_due = 0; }
     else {
-        static const int bills[] = { 500, 1000, 2000, 5000, 10000 };
+        /* Valores em centavos. Escolhe uma nota suficiente para cobrir a compra. */
+        static const int bills[] = { 500, 1000, 2000, 5000, 10000, 20000, 50000 };
         int k = 0;
-        while (k < 4 && bills[k] < c->total) k++;
-        if (rnd(3) == 0 && k < 4) k++;
-        pay_paid = bills[k]; pay_due = pay_paid - c->total;
+        while (k < 6 && bills[k] < c->total) k++;
+        if (rnd(3) == 0 && k < 6) k++;
+        pay_paid = bills[k];
+        if (pay_paid < c->total) pay_paid = c->total;
+        pay_due = pay_paid - c->total;
     }
-    pay_chg = 0;
+    /* O troco correto ja aparece preenchido; o jogador pode ajustar se quiser. */
+    pay_chg = c->card ? 0 : pay_due;
     gs = GS_PAY;
 }
 
@@ -710,17 +743,23 @@ static void update_play(const PadIn *in, float dt, int pressed)
     find_aim();
     repeat_t -= dt;
     int a_hit = (pressed & K_A) || ((in->held & K_A) && repeat_t <= 0.0f);
-    preview_x = clampf(px + sinf(yaw)*2.4f - 1.2f, 0.2f, 13.4f);
-    preview_z = clampf(pz + cosf(yaw)*2.4f - 0.3f, 0.3f, 10.8f);
+    /* Posicionamento da prateleira: LB/RB deslocam lateralmente a pre-visualizacao. */
+    if (shelf_carried >= 0) {
+        if (pressed & K_LB) shelf_side_offset -= 0.25f;
+        if (pressed & K_RB) shelf_side_offset += 0.25f;
+        shelf_side_offset = clampf(shelf_side_offset, -3.0f, 3.0f);
+    }
+    preview_x = clampf(px + sinf(yaw)*2.4f - 1.2f + cosf(yaw)*shelf_side_offset, 0.2f, 13.4f);
+    preview_z = clampf(pz + cosf(yaw)*2.4f - 0.3f - sinf(yaw)*shelf_side_offset, 0.3f, 10.8f);
     /* Caixa de prateleira e um objeto fisico: A pega, B solta no chao. */
     if (shelf_carried < 0 && shelf_license && aim_k == IK_SHELF_PACKAGE && (pressed & K_A)) {
-        shelf_carried = aim_i; shelf_package_on[aim_i] = 0; say("Caixa de prateleira na mao.");
+        shelf_carried = aim_i; shelf_package_on[aim_i] = 0; shelf_side_offset = 0.0f; say("Caixa de prateleira na mao.");
     }
     if (shelf_carried >= 0) {
         if (pressed & K_B) {
             shelf_package_x[shelf_carried] = clampf(px + sinf(yaw)*0.9f - 0.22f, 0.2f, 15.2f);
             shelf_package_z[shelf_carried] = clampf(pz + cosf(yaw)*0.9f - 0.12f, 0.2f, 11.2f);
-            shelf_package_on[shelf_carried] = 1; shelf_carried = -1;
+            shelf_package_on[shelf_carried] = 1; shelf_carried = -1; shelf_side_offset = 0.0f;
             say("Caixa solta no chao."); find_aim();
         } else if (pressed & K_A) {
             int u=shelf_carried, ok=1; float x0=preview_x,z0=preview_z;
@@ -882,10 +921,15 @@ static void update_term(int pressed)
         for (int i = 0; i < NPROD; i++) { total += cart_n[i] * PROD[i].custo * BOX_ITEMS; boxes += cart_n[i]; }
         if (boxes == 0) say("O carrinho esta vazio.");
         else if (total > money) say("Dinheiro insuficiente.");
-        else if (boxes > free_boxes()) say("Sem espaco: muitas caixas na loja.");
+        else if (boxes > free_boxes() || boxes > delivery_slots_free()) say("Sem espaco para entregar todas as caixas. Libere o estoque primeiro.");
         else {
             money_add(-total); day_cost += total;
-            for (int i = 0; i < NPROD; i++) for (int k = 0; k < cart_n[i]; k++) deliver(i);
+            for (int i = 0; i < NPROD; i++) for (int k = 0; k < cart_n[i]; k++) {
+                if (!deliver(i)) { /* protecao adicional: nao criar caixas sobrepostas */
+                    say("Entrega pausada: nao ha espaco livre para todas as caixas.");
+                    break;
+                }
+            }
             memset(cart_n, 0, sizeof cart_n);
             say("Compra feita! As caixas chegaram ao lado do computador.");
             look_yaw = atan2f(15.2f - px, 7.2f - pz); look_t = 1.8f;
@@ -910,9 +954,12 @@ static void update_pay(int pressed, float dt)
     if (pay_chg < 0) pay_chg = 0;
     if (pay_chg > pay_paid) pay_chg = pay_paid;
     if (pressed & K_A) {
-        if (pay_chg == pay_due) say("Troco certo!");
-        else if (pay_chg > pay_due) say("Voce deu troco a mais!");
-        else say("Voce deu troco a menos...");
+        if (pay_chg != pay_due) {
+            say(pay_chg > pay_due ? "Troco incorreto: voce esta dando a mais!" :
+                                    "Troco incorreto: falta dinheiro. Ajuste o valor!");
+            return;
+        }
+        say("Troco correto! Venda finalizada.");
         finish_payment();
     }
 }
@@ -940,6 +987,12 @@ int game_update(const PadIn *in, float dt)
         friend_invite_pending = 0; friend_invite_pending_id[0] = 0;
     } else if (friend_invite_pending && rede_estado() == R_ERRO) {
         friend_invite_pending = 0; friend_invite_pending_id[0] = 0;
+    }
+    /* Ao conectar os dois consoles, sai automaticamente das telas Online/Amigos
+       e coloca ambos no mesmo mapa local da loja. */
+    if (rede_estado() == R_JOGANDO && (gs == GS_ONLINE || gs == GS_FRIENDS)) {
+        gs = GS_PLAY;
+        say("Conectado! Voce entrou na loja com seu amigo.");
     }
     multiplayer_update();
     if (friend_token[0]) {
@@ -1366,11 +1419,13 @@ static void draw_world(void)
     r_box(4.35f,1.5f,-13.75f,5.9f,3.2f,-12.45f,0xFF397C43);
     r_box(12.0f,0.0f,-13.2f,12.25f,1.8f,-12.95f,0xFF765033);
     r_box(11.35f,1.5f,-13.75f,12.9f,3.2f,-12.45f,0xFF397C43);
-    /* piso xadrez */
-    for (int i = 0; i < 16; i++)
-        for (int j = 0; j < 12; j++)
-            r_quad((V3){ (float)i, 0, (float)j }, (V3){ i + 1.0f, 0, (float)j }, (V3){ i + 1.0f, 0, j + 1.0f }, (V3){ (float)i, 0, j + 1.0f },
-                   ((i + j) & 1) ? 0xFFE2DFD2 : 0xFFC9C5B8, 1.0f);
+    /* Piso interno continuo em cinza, combinando com o teto. Uma unica
+       superficie elimina frestas entre os antigos quadrados do piso. */
+    r_quad((V3){ 0, 0.008f, 0 }, (V3){ 16, 0.008f, 0 },
+           (V3){ 16, 0.008f, 12 }, (V3){ 0, 0.008f, 12 }, 0xFFBFC2C5, 1.0f);
+    /* Soleira nivelada ligando o piso da loja diretamente a calcada/rua. */
+    r_quad((V3){ 7, 0.009f, -0.28f }, (V3){ 9, 0.009f, -0.28f },
+           (V3){ 9, 0.009f, 0.04f }, (V3){ 7, 0.009f, 0.04f }, 0xFFBFC2C5, 1.0f);
     /* zona de entrega */
     r_quad((V3){ 14.15f, 0.01f, 4.7f }, (V3){ 15.95f, 0.01f, 4.7f }, (V3){ 15.95f, 0.01f, 9.8f }, (V3){ 14.15f, 0.01f, 9.8f }, 0xFFE8C020, 0.95f);
     r_quad((V3){ 13.4f, 0.01f, 9.9f }, (V3){ 14.5f, 0.01f, 9.9f }, (V3){ 14.5f, 0.01f, 11.1f }, (V3){ 13.4f, 0.01f, 11.1f }, 0xFF2A7FD0, 0.95f);
@@ -1381,6 +1436,36 @@ static void draw_world(void)
     r_box(7.18f, 1.02f, -3.35f, 8.82f, 1.13f, -1.58f, 0xFF238B43);
     r_box(7.25f, 1.12f, -3.30f, 8.75f, 1.20f, -1.65f, 0xFF176B32);
     r_box(7.38f, 0.28f, -1.62f, 8.62f, 0.72f, -1.54f, 0xFF0D4F27);
+    /* Fachada comercial: moldura, vitrines, marquise e letreiro.
+       A frente fica no plano z=0; os detalhes avancam um pouco para a calcada. */
+    /* faixa superior e acabamento do telhado */
+    r_box(-0.28f, 2.92f, -0.30f, 16.28f, 3.28f, 0.22f, 0xFF263746);
+    r_box(-0.18f, 2.78f, -0.34f, 16.18f, 2.96f, 0.24f, 0xFFF4F0E5);
+    r_box(-0.10f, 2.62f, -0.38f, 16.10f, 2.82f, 0.26f, 0xFFCE3333);
+    /* letreiro principal sobre a entrada */
+    r_box(3.35f, 2.12f, -0.43f, 12.65f, 2.62f, -0.20f, 0xFF174F86);
+    r_box(3.48f, 2.18f, -0.455f, 12.52f, 2.24f, -0.19f, 0xFFFFD34F);
+    r_box(3.48f, 2.50f, -0.455f, 12.52f, 2.56f, -0.19f, 0xFFFFD34F);
+    /* vitrines amplas com vidro azulado e caixilhos */
+    r_box(0.62f, 0.48f, -0.29f, 6.55f, 2.28f, -0.17f, 0xFF263746);
+    r_box(0.78f, 0.64f, -0.315f, 6.39f, 2.12f, -0.285f, 0xFF72B8CC);
+    r_box(0.92f, 0.78f, -0.33f, 6.25f, 1.98f, -0.31f, 0xFF9BD8E8);
+    r_box(3.48f, 0.62f, -0.35f, 3.60f, 2.12f, -0.29f, 0xFF31536A);
+    r_box(0.72f, 0.48f, -0.35f, 6.45f, 0.60f, -0.22f, 0xFFE8E4D9);
+    r_box(9.45f, 0.48f, -0.29f, 15.38f, 2.28f, -0.17f, 0xFF263746);
+    r_box(9.61f, 0.64f, -0.315f, 15.22f, 2.12f, -0.285f, 0xFF72B8CC);
+    r_box(9.75f, 0.78f, -0.33f, 15.08f, 1.98f, -0.31f, 0xFF9BD8E8);
+    r_box(12.35f, 0.62f, -0.35f, 12.47f, 2.12f, -0.29f, 0xFF31536A);
+    r_box(9.52f, 0.48f, -0.35f, 15.31f, 0.60f, -0.22f, 0xFFE8E4D9);
+    /* pilares da entrada e marquise vermelha */
+    r_box(6.72f, 0.0f, -0.42f, 7.02f, 2.72f, -0.12f, 0xFFF4F0E5);
+    r_box(8.98f, 0.0f, -0.42f, 9.28f, 2.72f, -0.12f, 0xFFF4F0E5);
+    r_box(6.55f, 2.48f, -0.62f, 9.45f, 2.70f, -0.08f, 0xFFCE3333);
+    r_box(6.55f, 2.30f, -0.60f, 9.45f, 2.42f, -0.08f, 0xFFFFD34F);
+    /* rodape escuro da fachada */
+    r_box(0.0f, 0.0f, -0.24f, 7.0f, 0.24f, 0.02f, 0xFF34424C);
+    r_box(9.0f, 0.0f, -0.24f, 16.0f, 0.24f, 0.02f, 0xFF34424C);
+
     /* paredes: amarelo uniforme em todas as faces, inclusive acima da entrada */
     r_box(-0.2f, 0, 0, 0, 3, 12, 0xFFF0C943);
     r_box(16, 0, 0, 16.2f, 3, 12, 0xFFF0C943);
@@ -1388,7 +1473,7 @@ static void draw_world(void)
     r_box(0, 0, -0.2f, 7, 3, 0, 0xFFF0C943);
     r_box(9, 0, -0.2f, 16, 3, 0, 0xFFF0C943);
     r_box(7, 2.4f, -0.2f, 9, 3, 0, 0xFFF0C943);
-    r_quad((V3){ 0, 3, 0 }, (V3){ 16, 3, 0 }, (V3){ 16, 3, 12 }, (V3){ 0, 3, 12 }, 0xFFF4F4F0, 0.9f);
+    r_quad((V3){ 0, 3, 0 }, (V3){ 16, 3, 0 }, (V3){ 16, 3, 12 }, (V3){ 0, 3, 12 }, 0xFFD0D3D6, 0.92f);
     /* Luminarias fluorescentes montadas no teto, inspiradas no GLB fornecido.
        O renderer atual nao importa GLB em tempo de execucao; as pecas abaixo
        sao geometria low-poly nativa para aparecerem corretamente no jogo. */
@@ -1485,7 +1570,7 @@ static void draw_world(void)
             draw_open_carton(box[i].x, box[i].y, box[i].z, box[i].yaw, box[i].prod, 0.0f);
         }
     for (int i = 0; i < MAXCUST; i++) if (cust[i].on) draw_person(&cust[i]);
-    if (remote_player_valid && gs != GS_TITLE) draw_jogador2_billboard(&remote_player);
+    if (remote_player_valid && gs != GS_TITLE && !avatares_remoto_pronto()) draw_jogador2_billboard(&remote_player);
     if (shelf_carried >= 0 && gs != GS_TITLE) {
         float bx=px+sinf(yaw)*0.75f+cosf(yaw)*0.32f, bz=pz+cosf(yaw)*0.75f-sinf(yaw)*0.32f;
         r_box(bx-0.22f,0.82f,bz-0.16f,bx+0.22f,1.25f,bz+0.16f,0xFFB58A54);
@@ -1493,8 +1578,12 @@ static void draw_world(void)
     }
     /* caixa na mao */
     if (carry >= 0 && gs != GS_TITLE) {
-        float bx = px + sinf(yaw) * 0.75f + cosf(yaw) * 0.32f, bz = pz + cosf(yaw) * 0.75f - sinf(yaw) * 0.32f;
-        draw_open_carton(bx, 1.05f, bz, yaw, box[carry].prod, carry_open);
+        /* Caixa carregada fica um pouco mais alta e mais perto do campo de
+           visao; aberta por completo para que o interior seja visivel ao olhar
+           de cima, sem as abas atravessarem a camera. */
+        float bx = px + sinf(yaw) * 0.68f + cosf(yaw) * 0.22f;
+        float bz = pz + cosf(yaw) * 0.68f - sinf(yaw) * 0.22f;
+        draw_open_carton(bx, 1.16f, bz, yaw, box[carry].prod, 1.0f);
     }
 }
 
@@ -1525,7 +1614,7 @@ static void draw_hud(void)
     plat_text(28, 94, 1, 0xFFB0E0FF, b);
 
     int y = 640;
-    if (shelf_carried >= 0) { text_c(640,y,1,0xFF8DFF8D,"Caixa de prateleira na mao - area verde indica a posicao"); text_c(640,y+24,1,0xFFC0C0C0,"[A] Montar prateleira   [B] Soltar caixa no chao"); }
+    if (shelf_carried >= 0) { text_c(640,y,1,0xFF8DFF8D,"Caixa de prateleira na mao - area verde indica a posicao"); text_c(640,y+24,1,0xFFC0C0C0,"[LB] Esquerda   [RB] Direita   [A] Montar   [B] Soltar"); }
     else if (aim_k == IK_SHELF_PACKAGE) { text_c(640,y,1,0xFFFFFFFF,"Caixa de prateleira"); text_c(640,y+24,1,0xFFC0C0C0,"[A] Pegar caixa"); }
     else if (aim_k == IK_SHELF) { text_c(640,y,1,0xFFFFFFFF,"Prateleira"); text_c(640,y+24,1,0xFFC0C0C0,"[X] Retirar e empacotar"); }
     else if (aim_k == IK_PRICE) {
@@ -1568,7 +1657,7 @@ static void draw_hud(void)
         if (c) {
             snprintf(b, sizeof b, "A: passar item no caixa (%d/%d)   Total: %s", c->scanned, c->cn, rs(c->total));
             text_c(640, y, 1, 0xFFFFFFFF, b);
-            text_c(640, y + 24, 1, 0xFFC0C0C0, "Segure A para passar os itens");
+            text_c(640, y + 24, 1, 0xFFC0C0C0, "A: passar um item por vez");
         } else text_c(640, y, 1, 0xFFC0C0C0, "Caixa registradora (sem cliente)");
     }
     if (carry >= 0) {
@@ -1775,8 +1864,9 @@ static void draw_pay(void)
         text_c(640, 262, 1, 0xFFFFFFFF, b);
         snprintf(b, sizeof b, "Troco a devolver: %s", rs(pay_chg));
         text_c(640, 316, 2, 0xFFFFFF60, b);
-        text_c(640, 380, 1, 0xFFC0C0C0, "Cima/Baixo: +/- R$ 1,00    Esq/Dir: +/- R$ 0,10");
-        text_c(640, 410, 1, 0xFFC0C0C0, "A: entregar o troco");
+        text_c(640, 380, 1, 0xFFC0C0C0, "Troco correto calculado automaticamente");
+        text_c(640, 410, 1, 0xFFC0C0C0, "Cima/Baixo: +/- R$ 1,00  Esq/Dir: +/- R$ 0,10");
+        text_c(640, 440, 1, 0xFFFFFF80, "A: confirmar somente quando o troco estiver correto");
     }
 }
 
@@ -1910,11 +2000,12 @@ void game_draw(void)
             }
             snprintf(linha, sizeof linha, "Codigo da sua sala: %s", online_code);
             text_c(640,455,1,0xFFFFD36A,linha);
-            if (rede_estado() == R_ESPERANDO) text_c(640,490,1,0xFFFFFFFF,"Aguardando seu amigo entrar...");
-            else if (rede_estado() == R_BUSCANDO || rede_estado() == R_ENTRANDO) text_c(640,490,1,0xFFFFFFFF,"Procurando sala...");
-            else if (rede_estado() == R_JOGANDO) text_c(640,490,1,0xFF80E0A0,"Conexao estabelecida!");
-            else if (rede_estado() == R_ERRO) text_c(640,490,1,0xFFFF8080,"Falha na conexao. Tente novamente.");
-            text_c(640,545,1,0xFFC6D6E8,"Cima/Baixo: escolher | A: confirmar | B: voltar");
+            if (rede_estado() == R_ESPERANDO && !rede_servidor_ok()) text_c(640,490,1,0xFFFFFFFF,"Conectando ao servidor online...");
+            else if (rede_estado() == R_ESPERANDO) text_c(640,490,1,0xFFFFFFFF,"Sala pronta. Aguardando seu amigo entrar...");
+            else if (rede_estado() == R_BUSCANDO || rede_estado() == R_ENTRANDO) text_c(640,490,1,0xFFFFFFFF,"Procurando sala do amigo...");
+            else if (rede_estado() == R_JOGANDO) text_c(640,490,1,0xFF80E0A0,"Conectado! Entrando na loja...");
+            else if (rede_estado() == R_ERRO) text_c(640,490,1,0xFFFF8080,"Falha na conexao. Cancele e tente novamente.");
+            text_c(640,545,1,0xFFC6D6E8,"A: confirmar | B: voltar | Compartilhe o codigo com seu amigo");
         }
         text_c(640,615,1,0xFFC6D6E8,online_msg);
         return;
@@ -1972,3 +2063,17 @@ void game_test_fill(int prod) { for (int i = 0; i < NSLOT; i++) { slot[i].prod =
 void game_test_cheat_clock(float m) { clock_min = m; }
 void game_test_term(int lv) { level = lv; gs = GS_TERM; term_sel = 4; term_tab = 0; }
 #endif
+
+int game_camera(float *x, float *y, float *z, float *yw, float *pt)
+{
+    if (gs == GS_TITLE) return 0;
+    *x = px; *y = EYE; *z = pz; *yw = yaw; *pt = pitch;
+    return 1;
+}
+
+int game_remote(float *x, float *z, float *face)
+{
+    if (!remote_player_valid || gs == GS_TITLE) return 0;
+    *x = remote_player.x; *z = remote_player.z; *face = remote_player.face;
+    return 1;
+}

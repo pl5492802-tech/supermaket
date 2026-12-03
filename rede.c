@@ -607,6 +607,11 @@ static void enviar_cabeca(void)
     fila_t = (int)agora;
 }
 
+int rede_fila_livre(void)
+{
+    return estado == R_JOGANDO ? FILA - fila_n : 0;
+}
+
 int rede_enviar(int tipo, int acao, int slot, uint32_t seed)
 {
     if (estado != R_JOGANDO || fila_n == FILA) return 0;

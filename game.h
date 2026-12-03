@@ -16,6 +16,11 @@ void game_init(void);
 int  game_update(const PadIn *in, float dt);   /* 0 = sair do jogo */
 void game_draw(void);                          /* desenha em r_fb e pede os textos */
 
+/* para os avatares 3D (avatares.c): camera do jogador local e posicao do jogador remoto.
+   Ambos devolvem 0 se nao ha o que informar (menu inicial / sem jogador remoto). face = yaw do remoto. */
+int game_camera(float *x, float *y, float *z, float *yaw, float *pitch);
+int game_remote(float *x, float *z, float *face);
+
 /* fornecido pela plataforma: texto em coordenadas 1280x720 (celula 10x20 * escala) */
 void plat_text(int x, int y, int scale, uint32_t argb, const char *s);
 #endif

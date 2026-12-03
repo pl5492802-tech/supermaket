@@ -36,6 +36,7 @@ int  rede_estado(void);
 int  rede_erro(void);
 uint32_t rede_seed(void);                         /* a semente da partida, igual nos dois lados */
 int  rede_enviar(int tipo, int acao, int slot, uint32_t seed);   /* entrega garantida e em ordem */
+int  rede_fila_livre(void);                       /* vagas livres na fila de envio (0 se nao esta jogando) */
 int  rede_receber(RedeMsg *m);                    /* proxima jogada recebida; 0 se nao ha */
 void rede_ip_texto(uint32_t ip, char *saida, size_t n);
 #ifdef REDE_PC

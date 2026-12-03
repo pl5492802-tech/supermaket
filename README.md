@@ -26,7 +26,7 @@ Simulador de supermercado em **3D, primeira pessoa**, para Xbox 360 (RGH/JTAG co
 2. As caixas chegam na **faixa amarela** (direita). No início, a loja fica sem prateleiras. Abra a aba **Moveis** no computador e aperte A para comprar o conjunto de 12 módulos por R$ 200,00. Depois, as caixas de prateleira ficam fisicamente no chão, perto da área de entrega. Mire em uma caixa e aperte A para pegá-la com as mãos. Com a caixa na mão, a área verde mostra onde a prateleira será montada: A instala a prateleira e B solta a caixa no chão onde você estiver.
 3. Ao pegar qualquer caixa de produto, as abas de papelao abrem gradualmente enquanto ela fica na mao; ao soltar, a caixa volta a ficar fechada. Dentro da caixa aberta aparecem quatro unidades individuais do produto (leites, paes, cereais, sucos, macarrao, chocolates e os demais itens), em miniatura e com as texturas disponiveis.
 4. Mire na **placa** ao lado da porta e aperte A para abrir a loja.
-5. Atenda no **caixa** (atras do balcao): segure A para passar os itens e, se for dinheiro, devolva o troco certo.
+5. Atenda no **caixa** (atras do balcao): mire no caixa e aperte A uma vez para passar cada item. Quando todos forem registrados, a tela de pagamento mostra o valor recebido e calcula o troco automaticamente. Confira o valor e aperte A para finalizar. Se alterar o troco com as setas, o caixa só finaliza quando o valor estiver correto.
 6. Ao subir de nivel, novos produtos aparecem no computador. No fim do dia aparece o resumo (lucro menos aluguel).
 
 ## Testar no PC (sem console)
@@ -144,3 +144,29 @@ A imagem enviada para o personagem principal foi adicionada em
 essa aparencia como um billboard frontal no mundo da loja. O renderizador atual
 e 3D por software e nao importa GLB articulado em tempo de execucao; portanto,
 esta integracao nao adiciona esqueleto nem animacoes 3D reais.
+
+### Botao ONLINE - fluxo de conexao atualizado
+- START > ONLINE abre as opcoes de sala.
+- **Criar sala e convidar amigo** inicia o relay MQTT e mostra o codigo de seis digitos; compartilhe esse codigo com o outro jogador.
+- **Entrar com codigo** permite digitar o codigo usando o controle e procurar a sala.
+- Quando os dois consoles entram na mesma sala e o transporte confirma a conexao, o jogo sai automaticamente das telas Online/Amigos e retorna para a loja.
+- A tela informa quando esta conectando ao servidor, aguardando o amigo, procurando a sala ou quando a conexao falha.
+- O botao Online nao conecta sozinho: e necessario escolher criar sala ou entrar com codigo.
+
+**Estado real desta integracao:** o transporte troca pacotes e o jogo transmite a posicao do jogador. O estado da loja (caixas, prateleiras, produtos, clientes, pagamentos e dinheiro) ainda nao e replicado entre consoles. O relay MQTT e publico e nao autenticado; o funcionamento depende de acesso a internet/DNS/TCP no Xbox e precisa ser validado em dois consoles reais. O cadastro/lista de amigos depende ainda do servidor HTTP externo configurado em `amigos_server.txt`.
+
+
+## Avatares do Xbox 360 (open-avatar-lib)
+- O outro jogador da sala online agora aparece com o **avatar do Xbox 360 dele** (corpo, roupas e rosto), com animacao
+  de andar, correr e parado, no lugar do billboard. Cada console le o avatar do perfil logado (controle 0 a 3, o
+  primeiro que tiver avatar) e o envia pela sala em segundo plano (167 mensagens de 6 bytes). Ate chegar, o billboard
+  antigo continua aparecendo.
+- A biblioteca fica em `open-avatar-lib/` (MIT, de github.com/F4b1-/open-avatar-lib, commit a84b971). Sem essa pasta o
+  jogo compila como antes, sem avatares.
+- O workflow agora baixa o xsdk com submodulos, usa o `glslang` do Linux (no lugar do `glslang.exe` do Windows) e gera
+  `libxsc.so` para a lib compilar os shaders dos avatares.
+- Como o jogo e em primeira pessoa, voce nao ve o proprio corpo, so o dos outros.
+- Oclusao: o desenho por software nao escreve no depth da GPU; por isso o avatar e escondido quando a maior parte do
+  corpo (5 alturas) esta atras de paredes/prateleiras (pode "aparecer/sumir" de uma vez em vez de ser cortado).
+- `avatares.c` esta fora do `pc_test` (so console); o teste de PC continua igual.
+- Nao verificado em console real nem no XEX: confira o log em `game:\` e a aba Actions.
