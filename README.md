@@ -1,144 +1,70 @@
-<div align="center">
-  <h1>Open Avatar Lib</h1>
-  <p>
-    <a href="https://github.com/F4b1-/open-avatar-lib/actions/workflows/ci.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/F4b1-/open-avatar-lib/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" />
-    </a>
-    <a href="https://github.com/F4b1-/open-avatar-lib/releases">
-      <img src="https://img.shields.io/github/v/release/F4b1-/open-avatar-lib?style=flat-square" alt="Release" />
-    </a>
-    <a href="https://github.com/F4b1-/open-avatar-lib/blob/main/LICENSE">
-      <img src="https://img.shields.io/github/license/F4b1-/open-avatar-lib?style=flat-square" alt="License" />
-    </a>
-  </p>
-</div>
+# store
 
+The Avatar Thrift Store: walk your avatar round a small shop full of NPCs, and emote from a wheel. It grew out of
+the room sample and is laid out after the user's concept picture of the store, in simple shapes and colours of our
+own (no art from anywhere else): a brick back wall, board walls and a plank floor (patterns worked out in the
+shader); shelves with caps, folded shirts, game cases and shoe boxes; two clothing racks and a rail of hoodies; a
+fitting room; the counter with two old televisions under a neon "AVATAR THRIFT STORE" sign; cardboard boxes,
+plants, track lights, and "FREE" and "0 MSP" price tags. A window in the left wall looks out on a snowy evening: snow
+on the ground, pines and a fence, an evening sky, and snow falling in three layers (built once; each layer's block of
+flakes is moved down as one and wrapped round, `mesh_draw_placed`).
 
-![Open Avatar Lib header showing a custom avatar wearing the annoying pear headgear](screenshots/header.jpg)
-
-`Open Avatar Lib` is an open-source C17 library for loading, animating, and rendering Xbox 360 Avatars in
-homebrew games and applications built on and made to work alongside [xsdk](https://github.com/xenosworks/xsdk). It
-lets a title bring the signed-in player's own avatar — or any custom Avatar — into a 3D scene in a few function
-calls, handling the console's avatar file formats, outfit assembly, facial expressions, skeletal animation, and
-Xenos GPU skinning behind the scenes. All meshes, textures, clothing items, and stock animations are read directly
-from the console at run time, so neither the library nor your game needs to bundle Microsoft assets. On top of the
-stock animations, the library ships its own walk, run and jump; animations of your own can be made in Blender and
-imported, or poses set bone by bone in code.
-
-Start with [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) and `samples/hello_avatar_world`.
-
-## A first avatar
-
-```c
-#include "xsdk/avatar.h"
-
-// After xsdk_gpu_open: load an avatar (profile, 1000-byte description, or stock part names):
-XsdkAvatar *avatar;
-if (xsdk_avatar_load_profile(&avatar, 0) != XSDK_AVATAR_OK)
-	return 1;
-XsdkAvatarLocomotion me;
-xsdk_avatar_locomotion_load(&me, avatar);   // the library's walk, run and jump, fitted to this avatar
-xsdk_avatar_play(avatar, XSDK_AVATAR_ANIMATION_STAND, XSDK_AVATAR_LOOP);
-
-// Each frame, inside your render pass (after setting your target and depth state):
-while (running) {
-	xsdk_avatar_locomotion_drive(avatar, &me, dx, dz, run_held, jump_pressed, dt, NULL, NULL);
-	xsdk_avatar_update(avatar, dt);
-
-	// A camera 7 m away and above, 0.7 radians high, seeing 0.1 to 30 m:
-	const float eye[3] = { 0.0f, 3.5f, 7.0f }, target[3] = { 0.0f, 0.6f, 0.0f };
-	float view_projection[16];
-	xsdk_avatar_camera(view_projection, eye, target, 0.7f, aspect, 0.1f, 30.0f);
-	xsdk_avatar_draw_shadow(avatar, view_projection);
-	xsdk_avatar_draw(avatar, view_projection);
-}
-
-// At the end, after a fence past the last frame that drew it:
-xsdk_avatar_close(avatar);
-xsdk_avatar_locomotion_free(&me);
-xsdk_avatar_shutdown();
-```
-
-### Emotes, faces and NPCs
-
-```c
-// Play a one-shot wave, then cross-fade back to standing:
-xsdk_avatar_play(avatar, XSDK_AVATAR_ANIMATION_WAVE, XSDK_AVATAR_ONCE);
-xsdk_avatar_queue(avatar, XSDK_AVATAR_ANIMATION_STAND, XSDK_AVATAR_LOOP);
-
-// Set a facial expression and drive the mouth from a 0-1 loudness (it blinks on its own):
-const XsdkAvatarFace happy = { XSDK_AVATAR_EYE_HAPPY, XSDK_AVATAR_EYE_HAPPY, 0, 0, XSDK_AVATAR_MOUTH_HAPPY };
-xsdk_avatar_set_face(avatar, &happy);
-xsdk_avatar_set_talking(avatar, level);
-
-// Load NPCs or fallbacks (missing marketplace items fall back to stock parts automatically):
-xsdk_avatar_load_description(&npc, description, 1000);      // 1000 bytes, from probe_manifest or 360sona.com
-const XsdkAvatarStockPart parts[] = { { "MaleBody", 0xFFDCAD8F }, { "Head", 0xFFDCAD8F },
-	{ "High and Tight", 0xFF4D331F } };                       // stock pack record names, each with its colour
-xsdk_avatar_load_stock(&fallback, parts, 3);
-```
-
-## The samples
-
-| Sample | What it shows |
+| Control | Action |
 |---|---|
-| `samples/hello_avatar_world` | Your avatar on a plain stage: walking, running and jumping. A good starting point. |
-| `samples/store` | A slightly more advanced example: walk your avatar around the Avatar Thrift Store among NPCs, with an emote wheel, your own animations and anti-aliasing turned on. |
-| `samples/rig_export` | Helper-App: exports your avatar as a rig to animate in Blender or other tools(see "Making animations"). |
+| left stick | walk, relative to the camera |
+| right trigger held | run instead of walking |
+| A | jump (the library's, in place) |
+| right stick | the camera round the avatar, and up and down |
+| LB held | the emote wheel: the right stick picks, letting go of LB plays it |
+| right stick click | 2 / 4 / 1 samples a pixel (2 after starting: nine avatars are drawn once per band) |
+| RB | the avatars drawn directly / recorded into a command buffer ahead of the frame, then run in every band; the log says which, with the CPU and GPU time a frame |
+| both triggers | screenshot: a PNG in `Screenshots` next to the title |
+| BACK | exit |
 
-## The three layers
+The wheel's emotes: wave, clap, cheer, laugh, talk, angry, sad, confused, shocked, yawn. Each plays its stock
+animation (the male or female one for the emotions, by the avatar's body) with a face to match, back to standing and
+a neutral face after. Talk keeps standing and moves the mouth for a few seconds, and the nearest NPC answers.
 
-- **The avatar layer** (`XsdkAvatar`, console only): load, play, update, draw, close; faces, talking, the light,
-  the shadow, and locomotion on top.
-- **The animation layer** (PC too): stock animations (`xsdk_avatar_stock_animation`), the animations state machine
-  (`XsdkAvatarPlayer`), the library's own walk, run and jump animations (`xsdk_avatar_animation_load_walk`,
-  `_run`, `_jump`), the locomotion that plays them (`xsdk_avatar_locomotion_*`). Additionally, you can sample poses
-  yourself: blend or set bone by bone. Also includes the skeleton, skin matrices; as well as the camera and
-  placement helpers.
-- **The asset layer** (PC too): the stock pack, item packages, descriptions, models, textures, skeletons and
-  animations as plain structs, decoded as [docs/FORMATS.md](docs/FORMATS.md) describes.
+## The NPCs
 
-## Using it in a title
+Stock avatars by part name (`xsdk_avatar_load_stock`), with faces (eyes, eyebrows, mouth, facial hair): the
+shopkeeper behind the counter; two shoppers chatting, taking turns to talk, the listener now and then laughing;
+three browsing at the shelves and racks; two faceless white mannequins showing outfits, standing still
+(`xsdk_avatar_draw_pose`). Description files in an `Avatars` folder beside the title join as more browsers (up to
+three). They blink, idle now and then (the stock idles), turn to the player when it comes near and wave.
 
-The library has no xsdk of its own: it builds with your title's xsdk, through CMake under xsdk's toolchain file.
-In your title's `CMakeLists.txt`:
+## Files
 
-```cmake
-add_subdirectory(<path to open-avatar-lib> xsdk_avatar)
-target_link_libraries(<title> PRIVATE xsdk_avatar m)
-```
+| File | What it does |
+|---|---|
+| `main.c` | loading, the controls, the game loop; walking, running and jumping through the library's locomotion (`xsdk_avatar_locomotion_drive`) |
+| `follow_camera.c` | the camera orbiting the avatar, kept inside the room, and the stick's direction as it sees it |
+| `bands.c` | the frame drawn in bands that fit eDRAM, each resolved (and into a screenshot) |
+| `gpu_frames.c` | per frame in flight: the avatars' recording (RB) and the GPU clock read around the bands, for the cost log |
+| `screenshot.c` | the screen as a PNG in `Screenshots` next to the title (`Store_001.png`, ...): stored deflate, no library |
+| `emotes.c` | the wheel's emotes: stock animations with faces, talking, and your own animations |
+| `scene.c` | the store: its parts, the sign, what avatars bump into |
+| `npcs.c` | the NPCs: outfits, places and behaviour |
+| `wheel.c` | the emote wheel, drawn over the screen |
+| `mesh.c` | the store's own drawing: triangles in GPU memory, lit as the avatars are, glowing, blended or overlaid |
+| `font.c` | a small stroke font of our own (capitals, 0, space) for the sign, the tags and the wheel |
+| `store_shaders.py` | the store's shaders, made with the library's generator, lit by its `LIGHTING` |
 
-It generates its shaders while building, so it needs xsdk's `build/host/libxsc.so` (`make` in xsdk) and glslang in
-`<xsdk>/xenos-toolchain/tools/glslang` (xsdk's README). Last tested with xsdk at commit `01c7a43`.
+Build with `./build.sh` at the top of the project:
+`build/console/samples/store/store.xex`; its log is `store.log` next to it.
 
-## Building this repository
+## Animations of your own
 
-In WSL, from this folder, naming an xsdk checkout:
+Every `.xaan` file in an `Animations` folder next to `store.xex` (up to four) joins the emote wheel after the stock
+emotes, named after its file (capital letters, up to nine). Picking it plays it once, then the avatar stands again.
+Its root motion is moved onto your avatar's skeleton (`xsdk_avatar_animation_load` with the skeleton), as is right
+for animations made in Blender on a 360sona rig (FORMATS.md, section 4.8).
 
-```
-./build.sh <xsdk checkout>      # the library and the samples: build/console/samples/*/*.xex
-./build.sh pc <xsdk checkout>   # the PC tools and checks: build/pc/
-```
+From Blender to the console:
 
-## Making animations
-
-1. Run `samples/rig_export` on the console. It writes rigs to animate beside its `.xex`: `rig_male.glb` and
-   `rig_female.glb` (the bare body and head) and `rig_mine.glb` (your signed-in avatar in its clothes).
-2. Import one into Blender (or any 3D program that reads glTF), animate, and export glTF with the animation. Legs
-   baked from an IK rig often twist the thighs unseen: `tools/blender_legs.py` straightens them, and
-   `tools/blender_life.py` and `tools/blender_detail.py` are the passes the library's own clips went through (each
-   file says how to run it inside Blender).
-3. `python3 tools/anim_convert.py <export.glb> <out.xaan>` turns the export into the library's own file, which
-   `xsdk_avatar_animation_load` reads (the store sample plays files from an `Animations` folder beside it).
-   `build/pc/walk_check <pack> clip <walk.xaan>` checks a walk of your own: no foot sliding or sinking, no twist.
-
-## Where the knowledge comes from
-
-[docs/FORMATS.md](docs/FORMATS.md) holds everything known about the avatar files, each fact with its evidence;
-[EVIDENCE.md](EVIDENCE.md) names the sources: sample files by hash, console runs, public reverse engineering.
-[GOALS.md](GOALS.md) says what the library is for. Nothing from the console goes into this repository: no packs,
-packages, decoded assets or renders.
-
-## Licence
-
-MIT (LICENSE). Written from samples, console runs and public reverse engineering; no Microsoft code or XDK material.
+1. Export your avatar from 360sona as `.glb`: T-pose, rig and bones, no props.
+2. In Blender, File > Import > glTF 2.0, animate the armature (rotations; move only the hips), and export as glTF
+   Binary (`.glb`) with the animation.
+3. In WSL: `python3 tools/anim_convert.py my_dance.glb my_dance.xaan` (`--list` shows the file's animations,
+   `--animation NAME` picks one).
+4. Copy `my_dance.xaan` into `Animations` next to `store.xex`. `store.log` says whether it loaded.
