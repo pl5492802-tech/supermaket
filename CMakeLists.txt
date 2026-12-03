@@ -1,17 +1,14 @@
-# The store sample: the Avatar Thrift Store, its NPCs and the emote wheel. Built by the library's CMakeLists.txt (build.sh); its own shaders
-# come from store_shaders.py, with the library's generator.
-set(store_generated "${CMAKE_CURRENT_BINARY_DIR}/generated")
-add_custom_command(
-	OUTPUT "${store_generated}/store_shaders.h"
-	COMMAND ${CMAKE_COMMAND} -E make_directory "${store_generated}"
-	COMMAND sh -c "python3 '${CMAKE_CURRENT_SOURCE_DIR}/store_shaders.py' '${XSDK_ROOT}' \
-'${CMAKE_CURRENT_BINARY_DIR}/shader_work' > '${store_generated}/store_shaders.h.new'"
-	COMMAND ${CMAKE_COMMAND} -E rename "${store_generated}/store_shaders.h.new" "${store_generated}/store_shaders.h"
-	DEPENDS store_shaders.py "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_shaders.py"
-	VERBATIM)
-add_executable(store main.c follow_camera.c bands.c emotes.c gpu_frames.c screenshot.c mesh.c font.c scene.c npcs.c wheel.c
-	"${store_generated}/store_shaders.h")
-target_include_directories(store PRIVATE "${store_generated}")
-target_compile_options(store PRIVATE -std=gnu17 -O2 -Wall -Wextra -Werror)
-target_link_libraries(store PRIVATE xsdk_avatar m)
-xsdk_add_xex(store)
+cmake_minimum_required(VERSION 3.25)
+project(default C)
+set(SRC ${CMAKE_CURRENT_SOURCE_DIR})
+add_executable(default ${SRC}/main.c ${SRC}/game.c ${SRC}/rede.c ${SRC}/amigos.c ${SRC}/render.c ${SRC}/lobby_img.c ${SRC}/prod_img.c ${SRC}/milk3d.c ${SRC}/milk_tex.c ${SRC}/bread3d.c ${SRC}/bread_tex.c ${SRC}/cereal3d.c ${SRC}/cereal_tex.c ${SRC}/pasta3d.c ${SRC}/pasta_tex.c ${SRC}/juice3d.c ${SRC}/juice_tex.c ${SRC}/choco3d.c ${SRC}/choco_tex.c ${SRC}/jogador1_tex.c ${SRC}/jogador2_tex.c ${SRC}/avatares.c)
+set_target_properties(default PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
+target_include_directories(default PRIVATE ${SRC})
+target_compile_options(default PRIVATE -O2 -ffast-math)
+# Avatares do Xbox 360 (open-avatar-lib, MIT, incluida em open-avatar-lib/). Sem a pasta o jogo compila como antes.
+if(EXISTS ${SRC}/open-avatar-lib/CMakeLists.txt)
+  add_subdirectory(${SRC}/open-avatar-lib xsdk_avatar)
+  target_compile_definitions(default PRIVATE USE_AVATARES=1)
+  target_link_libraries(default PRIVATE xsdk_avatar m)
+endif()
+xsdk_add_xex(default NAME "Supermercado 360")
