@@ -1,5 +1,7 @@
 /* Supermercado 360: simulador de supermercado em 3D, primeira pessoa. */
 #include "game.h"
+#include "rede.h"
+#include "amigos.h"
 #include "render.h"
 #include "lobby.h"
 #include "prod_img.h"
@@ -15,14 +17,16 @@
 #include "pasta_tex.h"
 #include "juice_tex.h"
 #include "choco_tex.h"
+#include "jogador1_tex.h"
+#include "jogador2_tex.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define EYE 1.65f
-#define NPROD 12
-#define NSHOP 8   /* produtos a venda agora; os 4 ultimos ficam para a proxima licenca */
+#define NPROD 20
+#define NSHOP 20  /* catalogo completo: 12 produtos base + 8 frutas da licenca */
 #define BOX_ITEMS 8
 #define TIER_MAX 8
 #define NSLOT 36
@@ -32,8 +36,9 @@
 #define OPEN_MIN 480
 #define CLOSE_MIN 1200
 
-enum { GS_TITLE, GS_PLAY, GS_TERM, GS_PAY, GS_SUMMARY };
-enum { IK_NONE, IK_SLOT, IK_BOX, IK_TERM, IK_SIGN, IK_COUNTER, IK_TRASH };
+enum { GS_TITLE, GS_PLAY, GS_TERM, GS_PAY, GS_SUMMARY, GS_CONTROLS, GS_SETTINGS, GS_MAPS,
+       GS_PAUSE, GS_FRIENDS, GS_ONLINE };
+enum { IK_NONE, IK_SLOT, IK_BOX, IK_TERM, IK_SIGN, IK_COUNTER, IK_TRASH, IK_SHELF, IK_SHELF_PACKAGE, IK_PRICE };
 enum { CS_SHOP, CS_TOQUEUE, CS_QUEUE, CS_SERVED, CS_LEAVE };
 
 typedef struct { const char *nome; int custo; int mercado; uint32_t cor; } Prod;
@@ -44,6 +49,10 @@ static const Prod PROD[NPROD] = {
     { "Macarrao", 100, 190, 0xFFE8D060 },  { "Chocolate", 140, 280, 0xFF6B3A20 },
     { "Arroz", 200, 350, 0xFFF5F5F0 },     { "Feijao", 170, 300, 0xFF8A4A2A },
     { "Sabao em po", 250, 450, 0xFF40B0E0 }, { "Cafe", 300, 550, 0xFF4A2A18 },
+    { "Maca", 90, 180, 0xFFE53935 },       { "Laranja", 85, 170, 0xFFFF9800 },
+    { "Pera", 95, 190, 0xFF9CCC65 },        { "Limao", 80, 160, 0xFFE6D84A },
+    { "Kiwi", 110, 220, 0xFF6D9F42 },       { "Abacate", 130, 260, 0xFF477A3B },
+    { "Manga", 120, 240, 0xFFFFB52E },      { "Banana", 100, 200, 0xFFFFD54F },
 };
 static const int LVL_XP[] = { 0, 6, 16, 32, 56 };
 #define NLVL 5
@@ -68,13 +77,44 @@ static int nsolid;
 static int q[QMAX], qn;
 
 static int gs, money, day, level, served, is_open, carry;
+static int fruit_license; /* licenca do hortifruti, comprada no computador */
+static int fridge_license; /* licenca de refrigeracao: geladeira do novo GLB */
+static int equipment_license; /* licenca de equipamentos: prateleira dupla e carrinho */
+static int shelf_license; /* conjunto de prateleiras comprado no computador */
 static float carry_open; /* abertura gradual das abas da caixa carregada */
 static int day_rev, day_cost, day_cust, day_rent;
 static float px, pz, yaw, pitch, clock_min, spawn_t, tsec, repeat_t, msg_t, dlt_t, look_t, look_yaw;
 static int dlt;
 static char msg[80];
 static int aim_k, aim_i, prev_held;
+static float shelf_x[12], shelf_z[12], preview_x, preview_z;
+static int shelf_placed[12], shelf_carried = -1;
+static int shelf_package_on[12];
+static float shelf_package_x[12], shelf_package_z[12];
 static int menu_sel;
+static int maps_sel;
+static int pause_sel, friends_sel;
+static int online_sel, online_editing_code, online_digit;
+static int friend_mode, friend_sel, friend_char;
+static char friend_input[24], friend_nome[24], friend_token[AMIGOS_TOKEN];
+static char friend_msg[112] = "Configure o servidor de amigos para comecar.";
+static AmigosPessoa friend_list[AMIGOS_MAX];
+static Cust remote_player;
+static int remote_player_valid;
+static int multiplayer_frames;
+static AmigosPedido friend_requests[AMIGOS_MAX], friend_invites[AMIGOS_MAX];
+static unsigned friend_invite_codes[AMIGOS_MAX];
+static int friend_count, friend_request_count, friend_invite_count;
+static char friend_invite_pending_id[40];
+static int friend_invite_pending;
+static float friend_heartbeat_timer;
+static char online_code[7] = "100000";
+static char online_msg[96] = "Crie uma sala e compartilhe o codigo com seu amigo.";
+static int settings_sel;
+static int price_edit_slot = -1;
+static int controls_return_settings;
+static float look_sensitivity = 1.0f;
+static int invert_look_y;
 static int term_tab, term_sel, cart_n[NPROD], pay_chg, pay_due, pay_paid, pay_cust, pay_done;
 static float pay_t;
 static char pay_msg[80];
@@ -99,7 +139,13 @@ static void money_add(int v)
     dlt = dlt_t > 0 ? dlt + v : v;
     dlt_t = 2.5f;
 }
-static int unlocked(void) { int n = 4 + 2 * (level - 1); return n > NSHOP ? NSHOP : n; }
+static int unlocked(void)
+{
+    int n = 4 + 2 * (level - 1);
+    if (n > 12) n = 12;
+    if (fruit_license) n += 8;
+    return n > NSHOP ? NSHOP : n;
+}
 
 /* ---------- geometria da loja ---------- */
 static void slot_pos(int s, float *cx, float *cy, float *cz)
@@ -113,17 +159,21 @@ static void slot_pos(int s, float *cx, float *cy, float *cz)
 static void build_solids(void)
 {
     nsolid = 0;
-    for (int u = 0; u < 12; u++) {
-        float x0 = 2.0f + (u % 4) * 2.7f, z0 = 5.0f + (u / 4) * 2.6f;
+    if (shelf_license) for (int u = 0; u < 12; u++) if (shelf_placed[u]) {
+        float x0 = shelf_x[u], z0 = shelf_z[u];
         solid[nsolid++] = (Rect){ x0, z0, x0 + 2.4f, z0 + 0.6f };
     }
     solid[nsolid++] = (Rect){ 10.0f, 1.6f, 13.0f, 2.5f };
     solid[nsolid++] = (Rect){ 14.6f, 10.0f, 15.8f, 11.0f };
+    /* fachadas do bairro: bloqueiam a entrada nas casas */
+    solid[nsolid++] = (Rect){ -1.0f, -18.2f, 4.2f, -14.2f };
+    solid[nsolid++] = (Rect){ 7.0f, -18.0f, 11.6f, -14.2f };
+    solid[nsolid++] = (Rect){ 14.0f, -18.4f, 19.0f, -14.2f };
 }
 
 static int blocked(float x, float z, float r)
 {
-    if (x < r || x > 16.0f - r || z < -5.0f + r || z > 12.0f - r) return 1;
+    if (x < -3.0f + r || x > 19.0f - r || z < -24.0f + r || z > 12.0f - r) return 1;
     for (int i = 0; i < nsolid; i++)
         if (x > solid[i].x0 - r && x < solid[i].x1 + r && z > solid[i].z0 - r && z < solid[i].z1 + r) return 1;
     return 0;
@@ -368,6 +418,135 @@ static void new_day(void)
     qn = 0;
 }
 
+static void multiplayer_update(void)
+{
+    if (rede_estado() != R_JOGANDO) { remote_player_valid = 0; multiplayer_frames = 0; return; }
+    if (gs == GS_PLAY && (++multiplayer_frames % 6) == 0) {
+        unsigned int x = (unsigned int)clampf(px * 100.0f, 0.0f, 65535.0f);
+        unsigned int z = (unsigned int)clampf(pz * 100.0f, 0.0f, 65535.0f);
+        float a = yaw;
+        while (a < 0.0f) a += 6.2831853f;
+        while (a >= 6.2831853f) a -= 6.2831853f;
+        unsigned int ang = (unsigned int)(a * (65535.0f / 6.2831853f));
+        uint32_t packed = (z << 16) | (ang & 0xFFFFu);
+        (void)rede_enviar(MSG_PLAYER_STATE, (int)(x >> 8), (int)(x & 255), packed);
+    }
+    RedeMsg m;
+    while (rede_receber(&m)) {
+        if (m.tipo == MSG_PLAYER_STATE) {
+            unsigned int x = ((unsigned int)(m.acao & 255) << 8) | (unsigned int)(m.slot & 255);
+            unsigned int z = (m.seed >> 16) & 0xFFFFu;
+            unsigned int a = m.seed & 0xFFFFu;
+            memset(&remote_player,0,sizeof remote_player);
+            remote_player.on=1; remote_player.hs=1.0f; remote_player.x=(float)x/100.0f;
+            remote_player.z=(float)z/100.0f; remote_player.face=(float)a*(6.2831853f/65535.0f);
+            remote_player.pants=0xFF263A58; remote_player.shirt=0xFF3E8CCB; remote_player.skin=0xFFD8A47D;
+            remote_player.hair=0xFF33271F; remote_player.walk=0; remote_player.mv=0; remote_player_valid=1;
+        }
+    }
+}
+
+static void friends_refresh(void)
+{
+    if (!friend_token[0]) return;
+    amigos_heartbeat(friend_token);
+    friend_count = amigos_listar(friend_token, friend_list, AMIGOS_MAX);
+    friend_request_count = amigos_pedidos(friend_token, friend_requests, AMIGOS_MAX);
+    friend_invite_count = amigos_convites(friend_token, friend_invites, friend_invite_codes, AMIGOS_MAX);
+    if (friend_count < 0) { friend_count = 0; snprintf(friend_msg,sizeof friend_msg,"%s",amigos_erro()); }
+    if (friend_request_count < 0) friend_request_count = 0;
+    if (friend_invite_count < 0) friend_invite_count = 0;
+}
+
+static void friends_open(void)
+{
+    friend_mode = 0; friend_sel = 0; friend_char = 0; friend_input[0] = 0;
+    friend_nome[0] = 0; friend_token[0] = 0;
+    if (!amigos_configurar()) { friend_mode = 5; snprintf(friend_msg,sizeof friend_msg,"%s",amigos_erro()); return; }
+    if (amigos_perfil_carregar(friend_nome,sizeof friend_nome,friend_token,sizeof friend_token)) {
+        friend_mode = 1; friends_refresh();
+        snprintf(friend_msg,sizeof friend_msg,"A: convidar | X: adicionar | LB: pedidos | RB: convites | Y: atualizar");
+    } else {
+        friend_mode = 0;
+        snprintf(friend_msg,sizeof friend_msg,"Escolha um apelido para criar seu perfil online.");
+    }
+}
+
+static void friends_text_input(int pressed, int registrar)
+{
+    static const char chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    const int total = (int)sizeof(chars)-1;
+    if (pressed & K_UP) friend_char = (friend_char + total - 1) % total;
+    if (pressed & K_DOWN) friend_char = (friend_char + 1) % total;
+    if (pressed & K_A) {
+        size_t n = strlen(friend_input);
+        if (n < sizeof friend_input - 1) { friend_input[n] = chars[friend_char]; friend_input[n+1] = 0; }
+    }
+    if (pressed & K_X) { size_t n=strlen(friend_input); if(n) friend_input[n-1]=0; }
+    if (pressed & K_Y) {
+        if (strlen(friend_input) < 3) { snprintf(friend_msg,sizeof friend_msg,"Use pelo menos 3 caracteres."); return; }
+        if (registrar) {
+            if (amigos_registrar(friend_input,friend_token,sizeof friend_token) && amigos_perfil_salvar(friend_input,friend_token)) {
+                snprintf(friend_nome,sizeof friend_nome,"%s",friend_input); friend_input[0]=0; friend_mode=1; friends_refresh();
+                snprintf(friend_msg,sizeof friend_msg,"Perfil criado! Use X para adicionar amigos.");
+            } else snprintf(friend_msg,sizeof friend_msg,"Nao foi possivel criar perfil: %.70s",amigos_erro());
+        } else {
+            char resultado[128];
+            if (amigos_buscar(friend_token,friend_input,resultado,sizeof resultado) && resultado[0] && amigos_pedir(friend_token,friend_input))
+                snprintf(friend_msg,sizeof friend_msg,"Pedido enviado para %s.",friend_input);
+            else snprintf(friend_msg,sizeof friend_msg,"Nao foi possivel adicionar: %.65s",amigos_erro());
+            friend_input[0]=0; friend_mode=1; friends_refresh();
+        }
+    }
+}
+
+static void friends_update(int pressed)
+{
+    if (friend_mode == 5) { if (pressed & (K_B|K_START)) gs=GS_PAUSE; return; }
+    if (friend_mode == 0 || friend_mode == 2) {
+        if (pressed & (K_B|K_START)) { if(friend_mode==2) friend_mode=1; else gs=GS_PAUSE; return; }
+        friends_text_input(pressed, friend_mode==0); return;
+    }
+    if (pressed & (K_B|K_START)) { friend_mode=1; friend_sel=0; return; }
+    if (pressed & K_Y) { friends_refresh(); snprintf(friend_msg,sizeof friend_msg,"Lista atualizada."); }
+    if (friend_mode == 1) {
+        if (pressed & K_X) { friend_mode=2; friend_input[0]=0; friend_char=0; snprintf(friend_msg,sizeof friend_msg,"Digite o apelido: A adiciona letra, X apaga, Y envia."); return; }
+        if (pressed & K_LB) { friend_mode=3; friend_sel=0; return; }
+        if (pressed & K_RB) { friend_mode=4; friend_sel=0; return; }
+        if (pressed & K_UP) friend_sel = friend_count ? (friend_sel+friend_count-1)%friend_count : 0;
+        if (pressed & K_DOWN) friend_sel = friend_count ? (friend_sel+1)%friend_count : 0;
+        if ((pressed & K_A) && friend_count > 0) {
+            uint32_t code=rede_codigo_novo();
+            if (rede_sala_criar(code)) {
+                snprintf(online_code,sizeof online_code,"%06u",(unsigned)code);
+                if (amigos_convidar(friend_token,friend_list[friend_sel].nome,code))
+                    snprintf(friend_msg,sizeof friend_msg,"Convite enviado para %s. Codigo %06u.",friend_list[friend_sel].nome,(unsigned)code);
+                else snprintf(friend_msg,sizeof friend_msg,"Sala criada (%06u), mas o convite falhou.",(unsigned)code);
+            } else snprintf(friend_msg,sizeof friend_msg,"Falha ao criar sala: confira a internet.");
+        }
+    } else if (friend_mode == 3) {
+        if (pressed & K_UP) friend_sel=friend_request_count?(friend_sel+friend_request_count-1)%friend_request_count:0;
+        if (pressed & K_DOWN) friend_sel=friend_request_count?(friend_sel+1)%friend_request_count:0;
+        if (friend_request_count && (pressed & (K_A|K_X))) {
+            int accept=(pressed & K_A)!=0;
+            if (amigos_responder(friend_token,friend_requests[friend_sel].id,accept)) snprintf(friend_msg,sizeof friend_msg,accept?"Pedido aceito.":"Pedido recusado.");
+            friends_refresh(); friend_sel=0;
+        }
+    } else if (friend_mode == 4) {
+        if (pressed & K_UP) friend_sel=friend_invite_count?(friend_sel+friend_invite_count-1)%friend_invite_count:0;
+        if (pressed & K_DOWN) friend_sel=friend_invite_count?(friend_sel+1)%friend_invite_count:0;
+        if (friend_invite_count && (pressed & (K_A|K_X))) {
+            int accept=(pressed & K_A)!=0;
+            if (accept && rede_sala_entrar(friend_invite_codes[friend_sel])) {
+                snprintf(friend_invite_pending_id,sizeof friend_invite_pending_id,"%s",friend_invites[friend_sel].id);
+                friend_invite_pending = 1;
+                snprintf(friend_msg,sizeof friend_msg,"Entrando na sala %06u...",friend_invite_codes[friend_sel]);
+            } else if (!accept) { amigos_convite_responder(friend_token,friend_invites[friend_sel].id,0); snprintf(friend_msg,sizeof friend_msg,"Convite removido."); }
+            friends_refresh(); friend_sel=0;
+        }
+    }
+}
+
 void game_init(void)
 {
     memset(slot, 0, sizeof slot);
@@ -375,8 +554,16 @@ void game_init(void)
     memset(box, 0, sizeof box);
     dlt_t = 0; look_t = 0;
     memset(cust, 0, sizeof cust);
-    build_solids();
     money = 50000; day = 1; level = 1; served = 0; carry = -1;
+    fruit_license = 0;
+    fridge_license = 0;
+    shelf_license = 0;
+    for (int u=0; u<12; u++) { shelf_x[u]=2.0f+(u%4)*2.7f; shelf_z[u]=5.0f+(u/4)*2.6f; shelf_placed[u]=0; }
+    shelf_carried=-1;
+    price_edit_slot=-1;
+    memset(shelf_package_on, 0, sizeof shelf_package_on);
+    equipment_license = 0;
+    build_solids();
     px = 8.0f; pz = 2.4f; yaw = 0.0f; pitch = 0.0f;
     gs = GS_TITLE; tsec = 0; msg_t = 0; carry_open = 0.0f;
     memset(cart_n, 0, sizeof cart_n);
@@ -385,6 +572,49 @@ void game_init(void)
     deliver(0);
     deliver(1);
     for (int i = 0; i < MAXBOX; i++) if (box[i].on) box[i].y = box[i].ty;
+}
+
+typedef struct {
+    unsigned int magic;
+    int money, day, level, served, fruit_license, fridge_license, equipment_license, shelf_license;
+    Slot slots[NSLOT];
+    Box boxes[MAXBOX];
+    int shelf_placed[12], shelf_package_on[12];
+    float shelf_x[12], shelf_z[12], shelf_package_x[12], shelf_package_z[12];
+} SaveData;
+#define SAVE_MAGIC 0x53333630u
+static int save_map(void)
+{
+    SaveData d; FILE *f;
+    memset(&d, 0, sizeof d); d.magic = SAVE_MAGIC;
+    d.money=money; d.day=day; d.level=level; d.served=served;
+    d.fruit_license=fruit_license; d.fridge_license=fridge_license;
+    d.equipment_license=equipment_license; d.shelf_license=shelf_license;
+    memcpy(d.slots,slot,sizeof slot); memcpy(d.boxes,box,sizeof box);
+    memcpy(d.shelf_placed,shelf_placed,sizeof shelf_placed);
+    memcpy(d.shelf_package_on,shelf_package_on,sizeof shelf_package_on);
+    memcpy(d.shelf_x,shelf_x,sizeof shelf_x); memcpy(d.shelf_z,shelf_z,sizeof shelf_z);
+    memcpy(d.shelf_package_x,shelf_package_x,sizeof shelf_package_x);
+    memcpy(d.shelf_package_z,shelf_package_z,sizeof shelf_package_z);
+    f=fopen("supermarket360_save.dat","wb"); if(!f) return 0;
+    int ok=fwrite(&d,sizeof d,1,f)==1; fclose(f); return ok;
+}
+static int load_map(void)
+{
+    SaveData d; FILE *f=fopen("supermarket360_save.dat","rb"); if(!f) return 0;
+    int ok=fread(&d,sizeof d,1,f)==1; fclose(f); if(!ok || d.magic!=SAVE_MAGIC) return 0;
+    money=d.money; day=d.day; level=d.level; served=d.served;
+    fruit_license=d.fruit_license; fridge_license=d.fridge_license;
+    equipment_license=d.equipment_license; shelf_license=d.shelf_license;
+    memcpy(slot,d.slots,sizeof slot); memcpy(box,d.boxes,sizeof box);
+    memcpy(shelf_placed,d.shelf_placed,sizeof shelf_placed);
+    memcpy(shelf_package_on,d.shelf_package_on,sizeof shelf_package_on);
+    memcpy(shelf_x,d.shelf_x,sizeof shelf_x); memcpy(shelf_z,d.shelf_z,sizeof shelf_z);
+    memcpy(shelf_package_x,d.shelf_package_x,sizeof shelf_package_x);
+    memcpy(shelf_package_z,d.shelf_package_z,sizeof shelf_package_z);
+    memset(cust,0,sizeof cust); qn=0; carry=-1; shelf_carried=-1; price_edit_slot=-1;
+    px=8.0f; pz=2.4f; yaw=0.0f; pitch=0.0f; build_solids(); new_day(); gs=GS_PLAY;
+    return 1;
 }
 
 static void find_aim(void)
@@ -398,10 +628,23 @@ static void find_aim(void)
         if (d < (reach) && d > 0.05f) { \
             float sc = (vx * dxv + vy * dyv + vz * dzv) / d - (minv); \
             if (sc > best) { best = sc; aim_k = (k); aim_i = (i); } } } while (0)
-    for (int s = 0; s < NSLOT; s++) {
+    if (shelf_license) for (int u=0; u<12; u++) if (shelf_placed[u]) {
+        float cx=shelf_x[u]+1.2f, cz=shelf_z[u]+0.3f;
+        TRY(IK_SHELF, u, cx, 0.95f, cz, 3.0f, 0.90f);
+    }
+    if (shelf_license) for (int u=0; u<12; u++) if (shelf_package_on[u]) {
+        TRY(IK_SHELF_PACKAGE, u, shelf_package_x[u]+0.45f, 0.22f, shelf_package_z[u]+0.25f, 2.8f, 0.90f);
+    }
+    if (shelf_license) for (int s = 0; s < NSLOT; s++) {
         float cx, cy, cz;
         slot_pos(s, &cx, &cy, &cz);
         TRY(IK_SLOT, s, cx, cy, cz, 2.8f, 0.95f);
+        /* Etiqueta fisica na borda frontal, logo abaixo da placa de cada nivel. */
+        int u = s / 3, t = s % 3;
+        float tag_x = shelf_x[u] + 1.2f;
+        float tag_y = 0.10f + t * 0.62f;
+        float tag_z = shelf_z[u] - 0.075f;
+        if (carry < 0) TRY(IK_PRICE, s, tag_x, tag_y, tag_z, 2.8f, 0.90f);
     }
     for (int i = 0; i < MAXBOX; i++)
         if (box[i].on && i != carry) TRY(IK_BOX, i, box[i].x, box[i].y + 0.25f, box[i].z, 2.8f, 0.93f);
@@ -456,8 +699,8 @@ static void update_play(const PadIn *in, float dt, int pressed)
         yaw += d * clampf(5.0f * dt, 0, 1);
         pitch += (-0.35f - pitch) * clampf(5.0f * dt, 0, 1);
     }
-    yaw += in->rx * 2.4f * dt;
-    pitch = clampf(pitch + in->ry * 1.8f * dt, -1.0f, 1.0f);
+    yaw += in->rx * 2.4f * look_sensitivity * dt;
+    pitch = clampf(pitch + in->ry * (invert_look_y ? -1.0f : 1.0f) * 1.8f * look_sensitivity * dt, -1.0f, 1.0f);
     float sp = 2.6f + 1.8f * in->rt;
     float fx = sinf(yaw), fz = cosf(yaw), rx_ = cosf(yaw), rz_ = -sinf(yaw);
     float mx = (fx * in->ly + rx_ * in->lx) * sp * dt, mz = (fz * in->ly + rz_ * in->lx) * sp * dt;
@@ -467,6 +710,31 @@ static void update_play(const PadIn *in, float dt, int pressed)
     find_aim();
     repeat_t -= dt;
     int a_hit = (pressed & K_A) || ((in->held & K_A) && repeat_t <= 0.0f);
+    preview_x = clampf(px + sinf(yaw)*2.4f - 1.2f, 0.2f, 13.4f);
+    preview_z = clampf(pz + cosf(yaw)*2.4f - 0.3f, 0.3f, 10.8f);
+    /* Caixa de prateleira e um objeto fisico: A pega, B solta no chao. */
+    if (shelf_carried < 0 && shelf_license && aim_k == IK_SHELF_PACKAGE && (pressed & K_A)) {
+        shelf_carried = aim_i; shelf_package_on[aim_i] = 0; say("Caixa de prateleira na mao.");
+    }
+    if (shelf_carried >= 0) {
+        if (pressed & K_B) {
+            shelf_package_x[shelf_carried] = clampf(px + sinf(yaw)*0.9f - 0.22f, 0.2f, 15.2f);
+            shelf_package_z[shelf_carried] = clampf(pz + cosf(yaw)*0.9f - 0.12f, 0.2f, 11.2f);
+            shelf_package_on[shelf_carried] = 1; shelf_carried = -1;
+            say("Caixa solta no chao."); find_aim();
+        } else if (pressed & K_A) {
+            int u=shelf_carried, ok=1; float x0=preview_x,z0=preview_z;
+            if (x0 < 0.5f || x0 > 13.4f || z0 < 0.5f || z0 > 10.8f) ok=0;
+            for (int j=0;j<12;j++) if (j!=u && shelf_placed[j] && x0 < shelf_x[j]+2.5f && x0+2.4f > shelf_x[j]-0.1f && z0 < shelf_z[j]+0.7f && z0+0.6f > shelf_z[j]-0.1f) ok=0;
+            if (ok) { shelf_x[u]=x0; shelf_z[u]=z0; shelf_placed[u]=1; shelf_carried=-1; build_solids(); say("Prateleira posicionada!"); }
+            else say("Esse local esta ocupado ou fora da loja.");
+        }
+        find_aim();
+    } else if ((pressed & K_X) && aim_k==IK_SHELF) {
+        int u=aim_i; shelf_placed[u]=0; shelf_package_on[u]=1;
+        shelf_package_x[u]=shelf_x[u]+0.75f; shelf_package_z[u]=shelf_z[u]+0.15f;
+        build_solids(); say("Prateleira empacotada no chao."); find_aim();
+    }
 
     if ((pressed & K_B) && carry >= 0) {
         Box *b = &box[carry];
@@ -486,6 +754,19 @@ static void update_play(const PadIn *in, float dt, int pressed)
     case IK_BOX:
         if ((pressed & K_A) && carry < 0) { carry = aim_i; carry_open = 0.0f; }
         break;
+    case IK_PRICE: {
+        Slot *s = &slot[aim_i];
+        if (s->prod >= 0 && s->count > 0) {
+            if (price_edit_slot != aim_i && (pressed & K_A)) {
+                price_edit_slot = aim_i;
+                say("Alterando preco: esquerda/direita; A ou B confirma.");
+            } else if (price_edit_slot == aim_i) {
+                if (pressed & K_LEFT) s->price = (int)clampf((float)(s->price - 10), 10.0f, (float)PROD[s->prod].mercado * 3);
+                if (pressed & K_RIGHT) s->price = (int)clampf((float)(s->price + 10), 10.0f, (float)PROD[s->prod].mercado * 3);
+                if (pressed & (K_A | K_B)) { price_edit_slot = -1; say("Preco atualizado na etiqueta."); }
+            }
+        } else if (pressed & K_A) say("Abasteca este nivel para definir o preco.");
+        break; }
     case IK_SLOT: {
         Slot *s = &slot[aim_i];
         if (carry >= 0 && a_hit) {
@@ -498,10 +779,6 @@ static void update_play(const PadIn *in, float dt, int pressed)
                     if (b->n <= 0) { b->on = 0; carry = -1; }
                 }
             } else if (pressed & K_A) say("Essa prateleira tem outro produto.");
-        } else if (s->prod >= 0 && s->count > 0) {
-            int step = 10;
-            if (pressed & K_RIGHT) s->price = (int)clampf((float)(s->price + step), 10.0f, (float)PROD[s->prod].mercado * 3);
-            if (pressed & K_LEFT) s->price = (int)clampf((float)(s->price - step), 10.0f, (float)PROD[s->prod].mercado * 3);
         }
         break; }
     case IK_TERM:
@@ -533,9 +810,65 @@ static int level_need(int i) { return i < 4 ? 1 : 2 + (i - 4) / 2; }
 static void update_term(int pressed)
 {
     int n = unlocked(), sel = term_sel;
-    if ((pressed & K_RB) && term_tab < 3) term_tab++;
-    if ((pressed & K_LB) && term_tab > 0) term_tab--;
-    if (term_tab != 0) { if (pressed & K_B) gs = GS_PLAY; return; }   /* Licencas / Moveis / Loja: em breve */
+    if ((pressed & K_RB) && term_tab < 3) {
+        term_tab++;
+        if (term_tab == 1) term_sel = 0;
+        return;
+    }
+    if ((pressed & K_LB) && term_tab > 0) {
+        term_tab--;
+        if (term_tab == 1) term_sel = 0;
+        return;
+    }
+
+    if (term_tab == 1) {
+        /* Navegue entre as tres licencas com esquerda/direita. */
+        if (pressed & K_LEFT) term_sel = (term_sel + 2) % 3;
+        if (pressed & K_RIGHT) term_sel = (term_sel + 1) % 3;
+        if (pressed & K_A) {
+            if (term_sel == 0) {
+                if (fruit_license) say("Licenca de hortifruti ja comprada.");
+                else if (level < 2) say("A licenca de frutas exige nivel 2.");
+                else if (money < 15000) say("Dinheiro insuficiente.");
+                else {
+                    money_add(-15000); fruit_license = 1;
+                    say("Hortifruti liberado! 8 frutas no catalogo.");
+                }
+            } else if (term_sel == 1) {
+                if (fridge_license) say("Licenca de refrigeracao ja comprada.");
+                else if (level < 3) say("Refrigeracao exige nivel 3.");
+                else if (money < 25000) say("Dinheiro insuficiente.");
+                else {
+                    money_add(-25000); fridge_license = 1;
+                    say("Licenca de refrigeracao comprada!");
+                }
+            } else {
+                if (equipment_license) say("Licenca de equipamentos ja comprada.");
+                else if (level < 4) say("Equipamentos exigem nivel 4.");
+                else if (money < 35000) say("Dinheiro insuficiente.");
+                else {
+                    money_add(-35000); equipment_license = 1;
+                    say("Licenca de equipamentos comprada!");
+                }
+            }
+        }
+        if (pressed & K_B) gs = GS_PLAY;
+        return;
+    }
+    if (term_tab == 2) {
+        if (pressed & K_A) {
+            if (shelf_license) say("Prateleiras ja compradas.");
+            else if (money < 20000) say("Dinheiro insuficiente para as prateleiras.");
+            else { money_add(-20000); shelf_license = 1; for (int u=0;u<12;u++) { shelf_placed[u]=0; shelf_package_on[u]=1; shelf_package_x[u]=13.0f+(u%3)*1.0f; shelf_package_z[u]=7.0f+(u/3)*0.8f; } build_solids(); say("Prateleiras entregues em caixas no chao!"); }
+        }
+        if (pressed & K_B) gs = GS_PLAY;
+        return;
+    }
+    if (term_tab == 3) {
+        if (pressed & K_B) gs = GS_PLAY;
+        return;
+    }
+
     if ((pressed & K_LEFT) && sel % 4 > 0) sel--;
     if ((pressed & K_RIGHT) && sel % 4 < 3) sel++;
     if (pressed & K_UP) sel -= 4;
@@ -589,6 +922,7 @@ static void update_summary(int pressed)
     if (pressed & K_A) {
         day++;
         new_day();
+        save_map();
         gs = GS_PLAY;
     }
 }
@@ -599,17 +933,111 @@ int game_update(const PadIn *in, float dt)
     int pressed = in->held & ~prev_held;
     prev_held = in->held;
     tsec += dt;
+    /* Mantem o transporte de rede atualizado sem bloquear o quadro do jogo. */
+    rede_atualizar();
+    if (friend_invite_pending && rede_estado() == R_JOGANDO) {
+        amigos_convite_responder(friend_token, friend_invite_pending_id, 1);
+        friend_invite_pending = 0; friend_invite_pending_id[0] = 0;
+    } else if (friend_invite_pending && rede_estado() == R_ERRO) {
+        friend_invite_pending = 0; friend_invite_pending_id[0] = 0;
+    }
+    multiplayer_update();
+    if (friend_token[0]) {
+        friend_heartbeat_timer += dt;
+        if (friend_heartbeat_timer >= 25.0f) { amigos_heartbeat(friend_token); friend_heartbeat_timer = 0.0f; }
+    }
     if (msg_t > 0) msg_t -= dt;
     if (dlt_t > 0) dlt_t -= dt;
     update_boxes(dt);
-    if (pressed & K_BACK) return 0;
-
+    /* BACK nao fecha mais o jogo. START abre o menu de pausa. */
+    if (gs == GS_PLAY && (pressed & K_START)) { pause_sel = 0; gs = GS_PAUSE; return 1; }
+    if (gs == GS_PAUSE) {
+        if (pressed & K_UP) pause_sel = (pause_sel + 3) % 4;
+        if (pressed & K_DOWN) pause_sel = (pause_sel + 1) % 4;
+        if (pressed & K_B) { gs = GS_PLAY; return 1; }
+        if (pressed & K_START) { gs = GS_PLAY; return 1; }
+        if (pressed & K_A) {
+            if (pause_sel == 0) { friends_sel = 0; friends_open(); gs = GS_FRIENDS; }
+            else if (pause_sel == 1) { online_sel = 0; online_editing_code = 0; gs = GS_ONLINE; }
+            else if (pause_sel == 2) { save_map(); say("Jogo salvo!"); gs = GS_PLAY; }
+            else if (pause_sel == 3) { save_map(); gs = GS_TITLE; }
+        }
+        return 1;
+    }
+    if (gs == GS_FRIENDS) { friends_update(pressed); return 1; }
+    if (gs == GS_ONLINE) {
+        int estado_rede = rede_estado();
+        if (pressed & (K_B|K_START)) {
+            if (online_editing_code) online_editing_code = 0;
+            else { rede_cancelar(); gs = GS_PAUSE; }
+            return 1;
+        }
+        if (online_editing_code) {
+            if (pressed & K_LEFT) online_digit = (online_digit + 5) % 6;
+            if (pressed & K_RIGHT) online_digit = (online_digit + 1) % 6;
+            if (pressed & K_UP) online_code[online_digit] = (char)('0' + (online_code[online_digit] - '0' + 1) % 10);
+            if (pressed & K_DOWN) online_code[online_digit] = (char)('0' + (online_code[online_digit] - '0' + 9) % 10);
+            if (pressed & K_A) {
+                uint32_t codigo = (uint32_t)strtoul(online_code, 0, 10);
+                if (codigo >= 100000 && codigo <= 999999 && rede_sala_entrar(codigo)) {
+                    snprintf(online_msg, sizeof online_msg, "Procurando a sala %s...", online_code);
+                    online_editing_code = 0;
+                } else snprintf(online_msg, sizeof online_msg, "Nao foi possivel iniciar a conexao.");
+            }
+            return 1;
+        }
+        if (pressed & K_UP) online_sel = (online_sel + 2) % 3;
+        if (pressed & K_DOWN) online_sel = (online_sel + 1) % 3;
+        if (pressed & K_A) {
+            if (online_sel == 0) {
+                uint32_t codigo = rede_codigo_novo();
+                snprintf(online_code, sizeof online_code, "%06u", (unsigned)codigo);
+                if (rede_sala_criar(codigo)) snprintf(online_msg, sizeof online_msg, "Sala criada! Passe o codigo %s ao amigo.", online_code);
+                else snprintf(online_msg, sizeof online_msg, "Falha ao iniciar a rede. Verifique a internet.");
+            } else if (online_sel == 1) {
+                strcpy(online_code, "100000"); online_digit = 0; online_editing_code = 1;
+                snprintf(online_msg, sizeof online_msg, "Use esquerda/direita para escolher e cima/baixo para mudar o numero.");
+            } else { rede_cancelar(); gs = GS_PAUSE; }
+        }
+        if (estado_rede == R_JOGANDO) snprintf(online_msg, sizeof online_msg, "Conectado ao amigo! Canal de rede estabelecido.");
+        else if (estado_rede == R_ERRO) snprintf(online_msg, sizeof online_msg, "Conexao falhou (erro %d). Confira a internet e o codigo.", rede_erro());
+        return 1;
+    }
+    if (gs == GS_CONTROLS) { if (pressed & (K_B|K_START)) gs = controls_return_settings ? GS_SETTINGS : GS_PLAY; return 1; }
+    if (gs == GS_SETTINGS) {
+        if (pressed & K_UP) settings_sel = (settings_sel + 2) % 3;
+        if (pressed & K_DOWN) settings_sel = (settings_sel + 1) % 3;
+        if (settings_sel == 0) {
+            if (pressed & K_LEFT) look_sensitivity -= 0.25f;
+            if (pressed & K_RIGHT) look_sensitivity += 0.25f;
+            look_sensitivity = clampf(look_sensitivity, 0.5f, 2.0f);
+        } else if (settings_sel == 1) {
+            if (pressed & (K_LEFT|K_RIGHT|K_A)) invert_look_y = !invert_look_y;
+        } else if (settings_sel == 2 && (pressed & K_A)) {
+            controls_return_settings = 1;
+            gs = GS_CONTROLS;
+        }
+        if (pressed & (K_B|K_START)) gs = GS_TITLE;
+        return 1;
+    }
+    if (gs == GS_MAPS) {
+        if (pressed & K_UP) maps_sel = (maps_sel + 1) % 2;
+        if (pressed & K_DOWN) maps_sel = (maps_sel + 1) % 2;
+        if (pressed & K_B) { gs = GS_TITLE; return 1; }
+        if (pressed & K_A) {
+            if (maps_sel == 0) { game_init(); gs = GS_PLAY; }
+            else if (load_map()) say("Sua loja foi carregada!");
+            else say("Nenhuma loja salva encontrada.");
+        }
+        return 1;
+    }
     if (gs == GS_TITLE) {
         if (pressed & K_UP) menu_sel = (menu_sel + 3) % 4;
         if (pressed & K_DOWN) menu_sel = (menu_sel + 1) % 4;
         if (pressed & K_START) menu_sel = 0;
         if (pressed & (K_A | K_START)) {
-            if (menu_sel == 0) gs = GS_PLAY;
+            if (menu_sel == 0) { maps_sel = 0; gs = GS_MAPS; }
+            else if (menu_sel == 2) { settings_sel = 0; gs = GS_SETTINGS; }
             else say("Em breve!");
         }
         return 1;
@@ -729,6 +1157,24 @@ static void draw_person(const Cust *c)
     part(c, 0, 1.22f + y, 0.1f, 0.03f, 0.014f, 0.01f, 0xFF9A4A4A);
 }
 
+/* Personagem principal enviado pelo usuario: sprite frontal com transparencia,
+   desenhado como billboard no mundo para o jogador remoto. O renderizador atual
+   e 3D por software e nao importa GLB articulado em tempo de execucao. */
+static void draw_jogador2_billboard(const Cust *c)
+{
+    float right_x = cosf(yaw), right_z = -sinf(yaw);
+    const float half_w = 0.70f, height = 1.55f;
+    float lx = c->x - right_x * half_w;
+    float lz = c->z - right_z * half_w;
+    float rx = c->x + right_x * half_w;
+    float rz = c->z + right_z * half_w;
+    V3 a = { lx, height, lz };
+    V3 b = { rx, height, rz };
+    V3 cc = { rx, 0.015f, rz };
+    V3 d = { lx, 0.015f, lz };
+    r_quad_tex(a, b, cc, d, &jogador2_texture, 1, 1.0f);
+}
+
 /* foto do produto no topo da caixa (yaw: o "alto" da foto aponta para onde a caixa esta virada) */
 static void box_top(float cx, float ytop, float cz, float hw, float yaw, int prod)
 {
@@ -844,6 +1290,38 @@ static void draw_open_carton(float cx, float y0, float cz, float yaw_, int prod,
 #undef Q
 }
 
+static void draw_price_digit(float cx, float cy, float z, int digit)
+{
+    static const unsigned char seg[10] = {
+        0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f
+    };
+    unsigned char m = seg[digit % 10];
+    const float w = 0.075f, h = 0.012f, v = 0.050f, th = 0.012f;
+    /* a, b, c, d, e, f, g */
+    if (m & 0x01) r_box(cx-w, cy+v, z, cx+w, cy+v+th, z+0.012f, 0xFF26313A);
+    if (m & 0x02) r_box(cx+w-th, cy, z, cx+w, cy+v, z+0.012f, 0xFF26313A);
+    if (m & 0x04) r_box(cx+w-th, cy-v, z, cx+w, cy, z+0.012f, 0xFF26313A);
+    if (m & 0x08) r_box(cx-w, cy-v-th, z, cx+w, cy-v, z+0.012f, 0xFF26313A);
+    if (m & 0x10) r_box(cx-w, cy-v, z, cx-w+th, cy, z+0.012f, 0xFF26313A);
+    if (m & 0x20) r_box(cx-w, cy, z, cx-w+th, cy+v, z+0.012f, 0xFF26313A);
+    if (m & 0x40) r_box(cx-w, cy-h/2, z, cx+w, cy+h/2, z+0.012f, 0xFF26313A);
+}
+
+static void draw_price_tag(float cx, float cy, float front_z, int price, int editing)
+{
+    /* Etiqueta branca presa na frente da prateleira, com valor em sete segmentos. */
+    r_box(cx-0.48f, cy-0.105f, front_z-0.012f, cx+0.48f, cy+0.105f, front_z+0.018f,
+          editing ? 0xFFFFD36A : 0xFFF4F5F2);
+    int whole = price / 100, cents = price % 100;
+    int d[4] = { (whole / 10) % 10, whole % 10, cents / 10, cents % 10 };
+    float start = cx - 0.31f;
+    for (int i=0; i<4; i++) {
+        draw_price_digit(start + i*0.19f, cy, front_z-0.030f, d[i]);
+        if (i==1) r_box(start+0.19f*i+0.085f, cy-0.067f, front_z-0.031f,
+                        start+0.19f*i+0.105f, cy-0.047f, front_z-0.018f, 0xFF26313A);
+    }
+}
+
 static void draw_world(void)
 {
     V3 eye = { px, EYE, pz };
@@ -851,8 +1329,43 @@ static void draw_world(void)
     if (gs == GS_TITLE) { eye = (V3){ 8.0f, 1.9f, 1.2f }; cy = sinf(tsec * 0.4f) * 0.7f; cp = -0.05f; }
     r_camera(eye, cy, cp);
     r_clear(0xFF8EC8F0);
-    /* rua */
-    r_quad((V3){ -40, -0.02f, -0.2f }, (V3){ 56, -0.02f, -0.2f }, (V3){ 56, -0.02f, -40 }, (V3){ -40, -0.02f, -40 }, 0xFF707478, 1.0f);
+    /* Cenario externo: calcada, rua asfaltada e bairro ao redor da loja. */
+    r_quad((V3){ -40, -0.025f, -0.2f }, (V3){ 56, -0.025f, -0.2f }, (V3){ 56, -0.025f, -40 }, (V3){ -40, -0.025f, -40 }, 0xFF707478, 1.0f);
+    /* calcada em frente a fachada */
+    r_quad((V3){ -3, 0.005f, -0.25f }, (V3){ 19, 0.005f, -0.25f }, (V3){ 19, 0.005f, -3.2f }, (V3){ -3, 0.005f, -3.2f }, 0xFFB9B8B0, 1.0f);
+    for (int sx=-3; sx<19; sx++)
+        r_box((float)sx, 0.012f, -3.18f, sx+0.035f, 0.025f, -0.28f, 0xFFA6A59E);
+    /* meio-fio e rua */
+    r_box(-3.0f, 0.02f, -3.45f, 19.0f, 0.16f, -3.20f, 0xFF8C8D89);
+    r_quad((V3){ -40, 0.002f, -3.48f }, (V3){ 56, 0.002f, -3.48f }, (V3){ 56, 0.002f, -12.5f }, (V3){ -40, 0.002f, -12.5f }, 0xFF45494D, 1.0f);
+    /* faixas tracejadas da pista */
+    for (int sx=-24; sx<40; sx+=5)
+        r_box((float)sx, 0.012f, -8.05f, sx+2.4f, 0.022f, -7.92f, 0xFFE8E5D8);
+    /* calcada do outro lado da rua */
+    r_quad((V3){ -40, 0.006f, -12.6f }, (V3){ 56, 0.006f, -12.6f }, (V3){ 56, 0.006f, -14.0f }, (V3){ -40, 0.006f, -14.0f }, 0xFFB9B8B0, 1.0f);
+    /* casas e pequenos comercios do outro lado da rua */
+    r_box(-1.0f, 0.0f, -18.2f, 4.2f, 3.4f, -14.2f, 0xFFD8C6A7);
+    r_box(-1.25f, 3.25f, -18.45f, 4.45f, 3.75f, -13.95f, 0xFF8D5140);
+    r_box(0.0f, 0.75f, -14.12f, 1.25f, 2.35f, -14.02f, 0xFF6B4938);
+    r_box(2.2f, 1.45f, -14.10f, 3.25f, 2.35f, -14.01f, 0xFF8ED4E8);
+    r_box(7.0f, 0.0f, -18.0f, 11.6f, 3.0f, -14.2f, 0xFFB9C9B2);
+    r_box(6.75f, 2.9f, -18.25f, 11.85f, 3.45f, -13.95f, 0xFF555D66);
+    r_box(8.0f, 0.65f, -14.10f, 9.15f, 2.15f, -14.00f, 0xFF6C5140);
+    r_box(10.0f, 1.2f, -14.10f, 10.95f, 2.15f, -14.00f, 0xFF9BD8E8);
+    r_box(14.0f, 0.0f, -18.4f, 19.0f, 3.6f, -14.2f, 0xFFD5B8A8);
+    r_box(13.75f, 3.4f, -18.65f, 19.25f, 3.9f, -13.95f, 0xFF3F596F);
+    r_box(15.0f, 0.7f, -14.10f, 16.2f, 2.35f, -14.00f, 0xFF6A4938);
+    r_box(17.0f, 1.3f, -14.10f, 18.1f, 2.35f, -14.00f, 0xFF9BD8E8);
+    /* postes de luz na calcada e arvores */
+    for (int i=0; i<3; i++) {
+        float lx=1.0f+i*7.0f;
+        r_box(lx,0.0f,-3.0f,lx+0.10f,4.1f,-2.9f,0xFF34383B);
+        r_box(lx,4.0f,-3.05f,lx+0.85f,4.12f,-2.85f,0xFFFFF1C8);
+    }
+    r_box(5.0f,0.0f,-13.2f,5.25f,1.8f,-12.95f,0xFF765033);
+    r_box(4.35f,1.5f,-13.75f,5.9f,3.2f,-12.45f,0xFF397C43);
+    r_box(12.0f,0.0f,-13.2f,12.25f,1.8f,-12.95f,0xFF765033);
+    r_box(11.35f,1.5f,-13.75f,12.9f,3.2f,-12.45f,0xFF397C43);
     /* piso xadrez */
     for (int i = 0; i < 16; i++)
         for (int j = 0; j < 12; j++)
@@ -868,21 +1381,32 @@ static void draw_world(void)
     r_box(7.18f, 1.02f, -3.35f, 8.82f, 1.13f, -1.58f, 0xFF238B43);
     r_box(7.25f, 1.12f, -3.30f, 8.75f, 1.20f, -1.65f, 0xFF176B32);
     r_box(7.38f, 0.28f, -1.62f, 8.62f, 0.72f, -1.54f, 0xFF0D4F27);
-    /* paredes e teto */
-    r_box(-0.2f, 0, 0, 0, 3, 12, 0xFFD8E2EE);
-    r_box(16, 0, 0, 16.2f, 3, 12, 0xFFD8E2EE);
-    r_box(0, 0, 12, 16, 3, 12.2f, 0xFFEADFC8);
-    r_box(0, 0, -0.2f, 7, 3, 0, 0xFFEADFC8);
-    r_box(9, 0, -0.2f, 16, 3, 0, 0xFFEADFC8);
-    r_box(7, 2.4f, -0.2f, 9, 3, 0, 0xFFEADFC8);
+    /* paredes: amarelo uniforme em todas as faces, inclusive acima da entrada */
+    r_box(-0.2f, 0, 0, 0, 3, 12, 0xFFF0C943);
+    r_box(16, 0, 0, 16.2f, 3, 12, 0xFFF0C943);
+    r_box(0, 0, 12, 16, 3, 12.2f, 0xFFF0C943);
+    r_box(0, 0, -0.2f, 7, 3, 0, 0xFFF0C943);
+    r_box(9, 0, -0.2f, 16, 3, 0, 0xFFF0C943);
+    r_box(7, 2.4f, -0.2f, 9, 3, 0, 0xFFF0C943);
     r_quad((V3){ 0, 3, 0 }, (V3){ 16, 3, 0 }, (V3){ 16, 3, 12 }, (V3){ 0, 3, 12 }, 0xFFF4F4F0, 0.9f);
-    for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++)
-        r_box(2.5f + i * 3.6f, 2.92f, 1.5f + j * 4.0f, 3.9f + i * 3.6f, 3.0f, 2.1f + j * 4.0f, 0xFFFFFFE8);
+    /* Luminarias fluorescentes montadas no teto, inspiradas no GLB fornecido.
+       O renderer atual nao importa GLB em tempo de execucao; as pecas abaixo
+       sao geometria low-poly nativa para aparecerem corretamente no jogo. */
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 3; j++) {
+        float lx = 2.65f + i * 3.6f, lz = 1.55f + j * 4.0f;
+        /* corpo metalico fino */
+        r_box(lx, 2.865f, lz, lx + 1.45f, 2.965f, lz + 0.34f, 0xFFB9BEC4);
+        /* difusor branco luminoso */
+        r_box(lx + 0.055f, 2.855f, lz + 0.045f, lx + 1.395f, 2.875f, lz + 0.295f, 0xFFFFFBE8);
+        /* duas linhas de tubo visiveis */
+        r_box(lx + 0.12f, 2.848f, lz + 0.085f, lx + 1.33f, 2.858f, lz + 0.135f, 0xFFFFFFFF);
+        r_box(lx + 0.12f, 2.848f, lz + 0.205f, lx + 1.33f, 2.858f, lz + 0.255f, 0xFFFFFFFF);
+    }
     /* placa ABERTO / FECHADO */
     r_box(9.1f, 1.35f, 0.0f, 10.1f, 1.85f, 0.08f, is_open ? 0xFF30C040 : 0xFFD03030);
-    /* prateleiras */
-    for (int u = 0; u < 12; u++) {
-        float x0 = 2.0f + (u % 4) * 2.7f, z0 = 5.0f + (u / 4) * 2.6f;
+    /* Prateleiras so aparecem depois da compra no computador. */
+    if (shelf_license) for (int u = 0; u < 12; u++) if (shelf_placed[u]) {
+        float x0 = shelf_x[u], z0 = shelf_z[u];
         r_box(x0, 0, z0 + 0.52f, x0 + 2.4f, 1.95f, z0 + 0.6f, 0xFF8A8F98);
         r_box(x0, 0, z0, x0 + 0.05f, 1.95f, z0 + 0.6f, 0xFF6C727C);
         r_box(x0 + 2.35f, 0, z0, x0 + 2.4f, 1.95f, z0 + 0.6f, 0xFF6C727C);
@@ -892,6 +1416,8 @@ static void draw_world(void)
             r_box(x0 + 0.05f, yb, z0, x0 + 2.35f, yb + 0.06f, z0 + 0.6f, 0xFFB8BCC4);
             r_box(x0 + 0.05f, yb, z0 - 0.02f, x0 + 2.35f, yb + 0.05f, z0, 0xFFFFE070);
             Slot *s = &slot[u * 3 + t];
+            if (s->prod >= 0 && s->count > 0)
+                draw_price_tag(x0 + 1.2f, yb + 0.10f, z0 - 0.025f, s->price, price_edit_slot == u*3+t);
             for (int k = 0; k < s->count; k++) {
                 if (s->prod == 0) {            /* leite: modelo 3D com a arte do produto */
                     milk3d_draw(x0 + 0.2f + k * 0.28f, yb + 0.06f, z0 + 0.2f, 0.0f);
@@ -943,12 +1469,28 @@ static void draw_world(void)
     r_box(14.75f, 0.8f, 10.3f, 15.05f, 0.83f, 10.7f, 0xFF30343A);
     r_box(14.85f, 0.8f, 10.78f, 14.95f, 0.83f, 10.86f, 0xFF30343A);
     r_box(15.9f, 1.9f, 10.0f, 16.0f, 2.4f, 11.0f, 0xFF2A7FD0);
+    if (shelf_carried >= 0) {
+        uint32_t gc=0xA040FF60;
+        r_quad((V3){preview_x,0.025f,preview_z},(V3){preview_x+2.4f,0.025f,preview_z},(V3){preview_x+2.4f,0.025f,preview_z+0.6f},(V3){preview_x,0.025f,preview_z+0.6f},gc,0.88f);
+    }
+    /* caixas empacotadas de prateleira no chao */
+    for (int u=0; u<12; u++) if (shelf_package_on[u]) {
+        float x=shelf_package_x[u], z=shelf_package_z[u];
+        r_box(x,0.02f,z,x+0.9f,0.48f,z+0.5f,0xFFB58A54);
+        r_box(x+0.42f,0.48f,z,x+0.48f,0.50f,z+0.5f,0xFFE5C28A);
+    }
     /* caixas no chao */
     for (int i = 0; i < MAXBOX; i++)
         if (box[i].on && i != carry) {
             draw_open_carton(box[i].x, box[i].y, box[i].z, box[i].yaw, box[i].prod, 0.0f);
         }
     for (int i = 0; i < MAXCUST; i++) if (cust[i].on) draw_person(&cust[i]);
+    if (remote_player_valid && gs != GS_TITLE) draw_jogador2_billboard(&remote_player);
+    if (shelf_carried >= 0 && gs != GS_TITLE) {
+        float bx=px+sinf(yaw)*0.75f+cosf(yaw)*0.32f, bz=pz+cosf(yaw)*0.75f-sinf(yaw)*0.32f;
+        r_box(bx-0.22f,0.82f,bz-0.16f,bx+0.22f,1.25f,bz+0.16f,0xFFB58A54);
+        r_box(bx-0.03f,1.25f,bz-0.16f,bx+0.03f,1.27f,bz+0.16f,0xFFE5C28A);
+    }
     /* caixa na mao */
     if (carry >= 0 && gs != GS_TITLE) {
         float bx = px + sinf(yaw) * 0.75f + cosf(yaw) * 0.32f, bz = pz + cosf(yaw) * 0.75f - sinf(yaw) * 0.32f;
@@ -983,23 +1525,39 @@ static void draw_hud(void)
     plat_text(28, 94, 1, 0xFFB0E0FF, b);
 
     int y = 640;
-    if (aim_k == IK_SLOT) {
+    if (shelf_carried >= 0) { text_c(640,y,1,0xFF8DFF8D,"Caixa de prateleira na mao - area verde indica a posicao"); text_c(640,y+24,1,0xFFC0C0C0,"[A] Montar prateleira   [B] Soltar caixa no chao"); }
+    else if (aim_k == IK_SHELF_PACKAGE) { text_c(640,y,1,0xFFFFFFFF,"Caixa de prateleira"); text_c(640,y+24,1,0xFFC0C0C0,"[A] Pegar caixa"); }
+    else if (aim_k == IK_SHELF) { text_c(640,y,1,0xFFFFFFFF,"Prateleira"); text_c(640,y+24,1,0xFFC0C0C0,"[X] Retirar e empacotar"); }
+    else if (aim_k == IK_PRICE) {
+        Slot *s = &slot[aim_i];
+        if (s->prod >= 0 && s->count > 0) {
+            snprintf(b, sizeof b, "ETIQUETA: %s  |  PRECO %s", PROD[s->prod].nome, rs(s->price));
+            text_c(640, y, 1, 0xFFFFFFFF, b);
+            if (price_edit_slot == aim_i)
+                text_c(640, y+24, 1, 0xFFFFD36A, "ALTERANDO: esquerda/direita 10 centavos  |  [A] ou [B] confirmar");
+            else
+                text_c(640, y+24, 1, 0xFFC0C0C0, "[A] Alterar preco da etiqueta");
+        } else {
+            text_c(640, y, 1, 0xFFFFFFFF, "Etiqueta de preco vazia");
+            text_c(640, y+24, 1, 0xFFC0C0C0, "Abasteca este nivel primeiro");
+        }
+    } else if (aim_k == IK_SLOT) {
         Slot *s = &slot[aim_i];
         if (s->prod >= 0 && s->count > 0) {
             snprintf(b, sizeof b, "%s  x%d/%d   Preco %s   (mercado %s)", PROD[s->prod].nome, s->count, TIER_MAX, rs(s->price), rs(PROD[s->prod].mercado));
             text_c(640, y, 1, 0xFFFFFFFF, b);
-            text_c(640, y + 24, 1, 0xFFC0C0C0, carry >= 0 ? "A: colocar item" : "<  >  mudar preco");
+            text_c(640, y + 24, 1, 0xFFC0C0C0, carry >= 0 ? "[A] Colocar item" : "<  >  mudar preco");
         } else {
             text_c(640, y, 1, 0xFFFFFFFF, "Prateleira vazia");
-            text_c(640, y + 24, 1, 0xFFC0C0C0, carry >= 0 ? "A: colocar item (segure A)" : "Pegue uma caixa para abastecer");
+            text_c(640, y + 24, 1, 0xFFC0C0C0, carry >= 0 ? "[A] Colocar item" : "Pegue uma caixa para abastecer");
         }
     } else if (aim_k == IK_BOX) {
         snprintf(b, sizeof b, "Caixa de %s (%d itens)", PROD[box[aim_i].prod].nome, box[aim_i].n);
         text_c(640, y, 1, 0xFFFFFFFF, b);
-        text_c(640, y + 24, 1, 0xFFC0C0C0, carry >= 0 ? "Solte a caixa atual primeiro (B)" : "A: pegar caixa");
+        text_c(640, y + 24, 1, 0xFFC0C0C0, carry >= 0 ? "Solte a caixa atual primeiro (B)" : "[A] Pegar caixa");
     } else if (aim_k == IK_TERM) {
         text_c(640, y, 1, 0xFFFFFFFF, "Computador de pedidos");
-        text_c(640, y + 24, 1, 0xFFC0C0C0, "A: comprar produtos");
+        text_c(640, y + 24, 1, 0xFFC0C0C0, "[A] Comprar produtos");
     } else if (aim_k == IK_SIGN) {
         text_c(640, y, 1, 0xFFFFFFFF, is_open ? "A: FECHAR a loja" : "A: ABRIR a loja");
     } else if (aim_k == IK_TRASH) {
@@ -1030,6 +1588,14 @@ static uint32_t col_dim(uint32_t c, int dim)
 static void draw_icon(int prod, int x, int y, int dim)
 {
     uint32_t c = PROD[prod].cor;
+    if (prod >= 12) {
+        r_rect(x + 42, y + 36, 42, 42, col_dim(c, dim));
+        r_rect(x + 48, y + 28, 30, 12, col_dim(c, dim));
+        r_rect(x + 60, y + 20, 8, 12, col_dim(0xFF477A36, dim));
+        r_rect(x + 70, y + 22, 18, 8, col_dim(0xFF63A847, dim));
+        r_rect(x + 48, y + 80, 30, 6, col_dim(0xFF000000, dim / 3));
+        return;
+    }
     r_rect(x + 30, y + 22, 68, 90, col_dim(c, dim * 3 / 4));
     r_rect(x + 30, y + 22, 68, 16, col_dim(c, dim));
     r_rect(x + 38, y + 56, 52, 34, col_dim(0xFFF4F4F4, dim));
@@ -1085,47 +1651,78 @@ static void draw_term(void)
             text_c(tx + 97, 103, 1, t == term_tab ? 0xFFFFFFFF : 0xFFB0C8E0, tab_nome[t]);
         }
     }
-    if (term_tab != 0) {
+    if (term_tab == 1) {
+        const int lx[3] = { 54, 444, 834 };
+        const int owned[3] = { fruit_license, fridge_license, equipment_license };
+        const char *titles[3] = { "LICENCA 1 - HORTIFRUTI", "LICENCA 2 - GELADEIRA", "LICENCA 3 - EQUIPAMENTOS" };
+        const char *line1[3] = { "8 frutas para vender", "Geladeira com 3 portas", "Prateleira dupla" };
+        const char *line2[3] = { "Maca, laranja, pera, limao", "Refrigerador e vidro", "Carrinho de compras" };
+        const char *line3[3] = { "Kiwi, abacate, manga, banana", "Arquivo GLB incluido", "Arquivo GLB incluido" };
+        const char *cost[3] = { "R$ 150,00", "R$ 250,00", "R$ 350,00" };
+        const char *req[3] = { "Requisito: nivel 2", "Requisito: nivel 3", "Requisito: nivel 4" };
+        text_c(643, 166, 2, 0xFFFFFFFF, "LICENCAS DA LOJA - SETAS ESQ/DIR PARA SELECIONAR");
+        for (int i = 0; i < 3; i++) {
+            int x = lx[i], selected = term_sel == i;
+            r_rect(x, 220, 360, 300, owned[i] ? 0xFF123D32 : 0xFF152C4C);
+            draw_frame(x, 220, 360, 300, selected ? 4 : 2,
+                       owned[i] ? 0xFF42C879 : selected ? 0xFFFFD36A : 0xFF4A8BE0);
+            text_c(x + 180, 244, 1, 0xFFFFFFFF, titles[i]);
+            text_c(x + 180, 292, 1, 0xFFE7F2FF, line1[i]);
+            text_c(x + 180, 322, 1, 0xFFE7F2FF, line2[i]);
+            text_c(x + 180, 350, 1, 0xFFE7F2FF, line3[i]);
+            text_c(x + 180, 402, 1, 0xFFFFFFFF, owned[i] ? "STATUS: COMPRADA" : "DISPONIVEL PARA COMPRA");
+            text_c(x + 180, 444, 1, owned[i] ? 0xFF71E59B : 0xFFFFD36A,
+                   owned[i] ? "LIBERADA" : cost[i]);
+            text_c(x + 180, 480, 1, 0xFFB8CBE0, req[i]);
+            if (selected) text_c(x + 180, 504, 1, 0xFFFFE070, owned[i] ? "JA DESBLOQUEADA" : "APERTE A PARA COMPRAR");
+        }
+    } else if (term_tab == 2) {
         r_rect(54, 142, 1178, 482, 0xFF0A1E44);
         draw_frame(54, 142, 1178, 482, 3, 0xFF2F7BEF);
-        text_c(643, 340, 2, 0xFFFFFFFF, term_tab == 1 ? "LICENCAS" : term_tab == 2 ? "MOVEIS" : "LOJA");
-        text_c(643, 396, 1, 0xFF9DB6D8, "Em breve");
+        text_c(643, 166, 2, 0xFFFFFFFF, "MOVEIS E EQUIPAMENTOS");
+        text_c(643, 210, 1, 0xFFE7F2FF, shelf_license ? "PRATELEIRAS: COMPRADAS E INSTALADAS" : "PRATELEIRAS: 12 modulos para a loja");
+        text_c(643, 246, 1, shelf_license ? 0xFF71E59B : 0xFFFFD36A, shelf_license ? "STATUS: DISPONIVEIS NA LOJA" : "PRECO: R$ 200,00 - APERTE A PARA COMPRAR");
+        text_c(643, 286, 1, 0xFFE7F2FF, "HORTIFRUTI: expositor e caixas de madeira (pacote anterior)");
+        text_c(643, 266, 1, 0xFFE7F2FF, fridge_license ? "GELADEIRA: LIBERADA" : "GELADEIRA: bloqueada - Licenca 2");
+        text_c(643, 304, 1, 0xFFE7F2FF, equipment_license ? "PRATELEIRA DUPLA: LIBERADA" : "PRATELEIRA DUPLA: bloqueada - Licenca 3");
+        text_c(643, 342, 1, 0xFFE7F2FF, equipment_license ? "CARRINHO DE COMPRAS: LIBERADO" : "CARRINHO DE COMPRAS: bloqueado - Licenca 3");
+        text_c(643, 404, 1, 0xFF91A8C2, "Os modelos GLB originais estao em assets/licencas.");
+        text_c(643, 454, 1, 0xFFFFD36A, "Use A para comprar as prateleiras. B para voltar.");
+    } else if (term_tab == 3) {
+        r_rect(54, 142, 1178, 482, 0xFF0A1E44);
+        draw_frame(54, 142, 1178, 482, 3, 0xFF2F7BEF);
+        text_c(643, 340, 2, 0xFFFFFFFF, "LOJA");
+        text_c(643, 396, 1, 0xFF9DB6D8, "Novas opcoes em breve");
+    } else {
+        const int GX = 54, GY = 142, CW = 180, CH = 90, GAP = 12, ROWGAP = 6;
+        for (int i = 0; i < NSHOP; i++) {
+            int col = i % 4, row = i / 4, ok = i < n, sel = ok && i == term_sel;
+            int cx = GX + col * (CW + GAP), cy = GY + row * (CH + ROWGAP);
+            r_rect(cx, cy, CW, CH, sel ? 0xFF1A3E78 : ok ? 0xFF102A52 : 0xFF0D1A30);
+            draw_frame(cx, cy, CW, CH, sel ? 3 : 1, sel ? 0xFFFFE070 : ok ? 0xFF2A5AA0 : 0xFF1A2A44);
+            if (i < PROD_IMG_N) r_blit_scaled(prod_img[i], PROD_IMG_S, PROD_IMG_S, cx + 2, cy + 3, 52, 52, ok ? 256 : 60);
+            else draw_icon(i, cx - 22, cy - 12, ok ? 256 : 60);
+            plat_text(cx + 76, cy + 7, 1, ok ? 0xFFFFFFFF : 0xFF707880, PROD[i].nome);
+            if (ok) {
+                snprintf(b, sizeof b, "%s", rs(PROD[i].custo * BOX_ITEMS));
+                plat_text(cx + 76, cy + 28, 1, 0xFFDCE9F8, b);
+                snprintf(b, sizeof b, "x%d", cart_n[i]);
+                plat_text(cx + 76, cy + 49, 1, 0xFFFFFFFF, b);
+                plat_text(cx + 120, cy + 49, 1, 0xFF9DB6D8, "A +");
+                plat_text(cx + 150, cy + 49, 1, 0xFF9DB6D8, "X -");
+            } else {
+                snprintf(b, sizeof b, "Nivel %d", level_need(i < 12 ? i : 11));
+                plat_text(cx + 76, cy + 49, 1, 0xFF8090A0, i >= 12 ? "Licenca 1" : b);
+            }
+        }
+    }
+    if (term_tab != 0) {
         r_rect(34, 640, 1212, 3, 0xFF1A3A70);
         r_rect(56, 656, 44, 28, 0xFF30B040); r_rect(62, 662, 32, 16, 0xFF68E070);
         plat_text(112, 656, 2, 0xFFFFFFFF, rs(money));
         snprintf(b, sizeof b, "Dia %d   %02d:%02d", day, (int)clock_min / 60, (int)clock_min % 60);
         text_r(1222, 656, 2, 0xFFFFFFFF, b);
         return;
-    }
-
-    const int GX = 54, GY = 142, CW = 180, CH = 232, GAP = 12;
-    for (int i = 0; i < NSHOP; i++) {
-        int col = i % 4, row = i / 4;
-        int cx = GX + col * (CW + GAP), cy = GY + row * (CH + 8);
-        int ok = i < n, sel = ok && i == term_sel;
-        r_rect(cx, cy, CW, CH, sel ? 0xFF1A3E78 : ok ? 0xFF102A52 : 0xFF0D1A30);
-        draw_frame(cx, cy, CW, CH, sel ? 4 : 2, sel ? 0xFFFFE070 : ok ? 0xFF2A5AA0 : 0xFF1A2A44);
-        text_c(cx + CW / 2, cy + 5, 1, ok ? 0xFFFFFFFF : 0xFF707880, PROD[i].nome);
-        int ix = cx + (CW - PROD_IMG_S * 2) / 2, iy = cy + 34;
-        if (i < PROD_IMG_N) r_blit(prod_img[i], PROD_IMG_S, PROD_IMG_S, ix, iy, ok ? 256 : 60);
-        else draw_icon(i, cx + (CW - 128) / 2, iy - 14, ok ? 256 : 60);
-        if (ok) {
-            snprintf(b, sizeof b, "%s/caixa", rs(PROD[i].custo * BOX_ITEMS));
-            text_c(cx + CW / 2, cy + 166, 1, 0xFFFFFFFF, b);
-            int qy = cy + CH - 38;
-            r_rect(cx + 14, qy, 30, 22, 0xFF0A1630); draw_frame(cx + 14, qy, 30, 22, 2, 0xFF3A6AB0);
-            r_rect(cx + 22, qy + 10, 14, 3, 0xFFFFFFFF);                       /* - */
-            r_rect(cx + 44, qy, 44, 22, 0xFF0A1630);
-            snprintf(b, sizeof b, "%d", cart_n[i]);
-            text_c(cx + 66, qy + 2, 1, 0xFFFFFFFF, b);
-            r_rect(cx + 88, qy, 30, 22, 0xFF0A1630); draw_frame(cx + 88, qy, 30, 22, 2, 0xFF3A6AB0);
-            r_rect(cx + 96, qy + 10, 14, 3, 0xFFFFFFFF); r_rect(cx + 102, qy + 4, 3, 14, 0xFFFFFFFF); /* + */
-            r_rect(cx + 124, qy, 44, 22, cart_n[i] > 0 ? 0xFF1E88FF : 0xFF2A4A7A);
-            text_c(cx + 146, qy + 2, 1, 0xFFFFFFFF, "A");
-        } else {
-            snprintf(b, sizeof b, "Nivel %d", level_need(i));
-            text_c(cx + CW / 2, cy + CH - 36, 1, 0xFF8090A0, b);
-        }
     }
 
     /* painel do carrinho */
@@ -1202,6 +1799,21 @@ static void draw_summary(void)
 void game_draw(void)
 {
     draw_world();
+    if (gs == GS_MAPS) {
+        r_rect(0,0,1280,720,0xFF101B2B);
+        r_rect(250,95,780,530,0xF0182B43);
+        draw_frame(250,95,780,530,4,0xFF4A8BE0);
+        text_c(640,135,2,0xFFFFD36A,"MINHAS LOJAS");
+        const char *opts[2] = { "CRIAR NOVA LOJA", "ENTRAR NA MINHA LOJA" };
+        for (int i=0;i<2;i++) {
+            int y=245+i*125; r_rect(340,y,600,88,i==maps_sel?0xFF315B86:0xFF20364F);
+            draw_frame(340,y,600,88,i==maps_sel?4:2,i==maps_sel?0xFFFFD36A:0xFF52769B);
+            text_c(640,y+25,2,0xFFFFFFFF,opts[i]);
+        }
+        text_c(640,555,1,0xFFC6D6E8,"A: selecionar     B: voltar");
+        if(msg_t>0) text_c(640,610,1,0xFFFFFF80,msg);
+        return;
+    }
     if (gs == GS_TITLE) {
         static const int BTN[4][4] = { { 423, 285, 438, 95 }, { 429, 396, 427, 90 }, { 429, 501, 427, 84 }, { 429, 597, 427, 84 } };
         memcpy(r_fb, lobby_img, sizeof lobby_img);
@@ -1214,11 +1826,125 @@ void game_draw(void)
         r_rect(k[0] - 6, k[1], 6, k[3], cb);
         r_rect(k[0] + k[2], k[1], 6, k[3], cb);
         r_rect(0, 692, 1280, 28, 0xA0000000);
-        text_c(640, 696, 1, 0xFFFFFFFF, "Cima/Baixo: escolher     A: selecionar     BACK: sair");
+        text_c(640, 696, 1, 0xFFFFFFFF, "Cima/Baixo: escolher     A: selecionar");
         if (msg_t > 0) text_c(640, 650, 1, 0xFFFFFF80, msg);
         return;
     }
-    if (gs != GS_TERM) draw_hud();
+    if (gs != GS_TERM && gs != GS_CONTROLS && gs != GS_SETTINGS) draw_hud();
+    if (gs == GS_PAUSE) {
+        static const char *opts[4] = { "AMIGOS", "ONLINE", "SALVAR JOGO", "SAIR PARA O MENU PRINCIPAL" };
+        r_rect(0,0,1280,720,0x99000000);
+        r_rect(300,85,680,550,0xF0182B43);
+        draw_frame(300,85,680,550,4,0xFFFFD36A);
+        text_c(640,120,2,0xFFFFD36A,"PAUSADO");
+        for (int i=0;i<4;i++) {
+            int y=205+i*92;
+            r_rect(365,y,550,66,i==pause_sel?0xFF416F99:0xFF243B55);
+            draw_frame(365,y,550,66,i==pause_sel?4:2,i==pause_sel?0xFFFFD36A:0xFF52769B);
+            text_c(640,y+20,1,0xFFFFFFFF,opts[i]);
+        }
+        text_c(640,590,1,0xFFC6D6E8,"A: selecionar    B/START: voltar ao jogo");
+        return;
+    }
+    if (gs == GS_FRIENDS) {
+        char linha[128];
+        r_rect(0,0,1280,720,0x99000000);
+        r_rect(180,55,920,620,0xF0182B43);
+        draw_frame(180,55,920,620,4,0xFF4A8BE0);
+        text_c(640,82,2,0xFFFFD36A,"AMIGOS DO SUPERMARKET360");
+        if (friend_mode == 0 || friend_mode == 2) {
+            text_c(640,170,1,0xFFFFFFFF,friend_mode==0?"CRIE SEU APELIDO ONLINE":"ADICIONAR AMIGO PELO APELIDO");
+            snprintf(linha,sizeof linha,"Apelido: %s_",friend_input); text_c(640,265,2,0xFFFFD36A,linha);
+            text_c(640,345,1,0xFFC6D6E8,"Cima/Baixo: escolher letra | A: adicionar letra | X: apagar");
+            text_c(640,390,1,0xFFC6D6E8,"Y: confirmar | B: voltar");
+        } else if (friend_mode == 5) {
+            text_c(640,200,1,0xFFFF8080,friend_msg);
+            text_c(640,290,1,0xFFFFFFFF,"Coloque amigos_server.txt na pasta do jogo.");
+            text_c(640,340,1,0xFFC6D6E8,"Conteudo: endereco-do-servidor:porta");
+        } else if (friend_mode == 1) {
+            snprintf(linha,sizeof linha,"Perfil: %s",friend_nome); text_c(640,130,1,0xFFFFD36A,linha);
+            text_c(640,180,1,0xFFFFFFFF,"A: convidar selecionado | X: adicionar | Y: atualizar");
+            text_c(640,215,1,0xFFC6D6E8,"LB: pedidos recebidos | RB: convites recebidos");
+            for(int i=0;i<friend_count && i<8;i++){
+                int y=260+i*38; r_rect(300,y-5,680,32,i==friend_sel?0xFF416F99:0x70243B55);
+                snprintf(linha,sizeof linha,"%.20s   [%s]",friend_list[i].nome,friend_list[i].online?"ONLINE":"OFFLINE");
+                text_c(640,y,1,friend_list[i].online?0xFF80E0A0:0xFFB0B8C4,linha);
+            }
+            if(!friend_count) text_c(640,315,1,0xFFC6D6E8,"Sua lista esta vazia. Use X para adicionar um amigo.");
+        } else if (friend_mode == 3) {
+            text_c(640,160,1,0xFFFFFFFF,"PEDIDOS DE AMIZADE");
+            for(int i=0;i<friend_request_count && i<8;i++){ snprintf(linha,sizeof linha,"%s",friend_requests[i].nome); text_c(640,240+i*45,1,i==friend_sel?0xFFFFD36A:0xFFFFFFFF,linha); }
+            if(!friend_request_count) text_c(640,280,1,0xFFC6D6E8,"Nenhum pedido recebido.");
+            text_c(640,560,1,0xFFC6D6E8,"A: aceitar | X: recusar | Y: atualizar");
+        } else if (friend_mode == 4) {
+            text_c(640,160,1,0xFFFFFFFF,"CONVITES PARA JOGAR");
+            for(int i=0;i<friend_invite_count && i<8;i++){ snprintf(linha,sizeof linha,"%s - sala %06u",friend_invites[i].nome,friend_invite_codes[i]); text_c(640,240+i*45,1,i==friend_sel?0xFFFFD36A:0xFFFFFFFF,linha); }
+            if(!friend_invite_count) text_c(640,280,1,0xFFC6D6E8,"Nenhum convite recebido.");
+            text_c(640,560,1,0xFFC6D6E8,"A: entrar na sala | X: remover convite");
+        }
+        text_c(640,610,1,0xFFFFD36A,friend_msg);
+        text_c(640,650,1,0xFFC6D6E8,"B/START: voltar");
+        return;
+    }
+    if (gs == GS_ONLINE) {
+        char linha[128];
+        r_rect(0,0,1280,720,0x99000000);
+        r_rect(220,75,840,570,0xF0182B43);
+        draw_frame(220,75,840,570,4,0xFF4A8BE0);
+        text_c(640,112,2,0xFFFFD36A,"ONLINE COM AMIGOS");
+        if (online_editing_code) {
+            text_c(640,190,1,0xFFFFFFFF,"DIGITE O CODIGO DE 6 NUMEROS");
+            snprintf(linha, sizeof linha, "%c %c %c %c %c %c", online_code[0], online_code[1], online_code[2], online_code[3], online_code[4], online_code[5]);
+            text_c(640,275,3,0xFFFFD36A,linha);
+            snprintf(linha, sizeof linha, "Posicao: %d   Numero selecionado: %c", online_digit + 1, online_code[online_digit]);
+            text_c(640,350,1,0xFFFFFFFF,linha);
+            text_c(640,420,1,0xFFC6D6E8,"Esquerda/Direita: posicao | Cima/Baixo: numero");
+            text_c(640,470,1,0xFFC6D6E8,"A: conectar | B: cancelar");
+        } else {
+            static const char *opcoes[3] = { "CRIAR SALA E CONVIDAR AMIGO", "ENTRAR COM CODIGO", "VOLTAR" };
+            for (int i=0;i<3;i++) {
+                int y=190+i*82;
+                r_rect(310,y,660,58,i==online_sel?0xFF416F99:0xFF243B55);
+                draw_frame(310,y,660,58,i==online_sel?3:1,i==online_sel?0xFFFFD36A:0xFF52769B);
+                text_c(640,y+17,1,0xFFFFFFFF,opcoes[i]);
+            }
+            snprintf(linha, sizeof linha, "Codigo da sua sala: %s", online_code);
+            text_c(640,455,1,0xFFFFD36A,linha);
+            if (rede_estado() == R_ESPERANDO) text_c(640,490,1,0xFFFFFFFF,"Aguardando seu amigo entrar...");
+            else if (rede_estado() == R_BUSCANDO || rede_estado() == R_ENTRANDO) text_c(640,490,1,0xFFFFFFFF,"Procurando sala...");
+            else if (rede_estado() == R_JOGANDO) text_c(640,490,1,0xFF80E0A0,"Conexao estabelecida!");
+            else if (rede_estado() == R_ERRO) text_c(640,490,1,0xFFFF8080,"Falha na conexao. Tente novamente.");
+            text_c(640,545,1,0xFFC6D6E8,"Cima/Baixo: escolher | A: confirmar | B: voltar");
+        }
+        text_c(640,615,1,0xFFC6D6E8,online_msg);
+        return;
+    }
+    if (gs == GS_CONTROLS) {
+        r_rect(250,130,780,470,0xEE101D30);
+        text_c(640,160,2,0xFFFFFFFF,"CONFIGURACOES - CONTROLES");
+        text_c(640,235,1,0xFFFFFFFF,"A  Confirmar / interagir");
+        text_c(640,275,1,0xFFFFFFFF,"B  Guardar caixa / cancelar posicionamento");
+        text_c(640,315,1,0xFFFFFFFF,"X  Retirar prateleira (empacota automaticamente)");
+        text_c(640,355,1,0xFFFFFFFF,"A  Pegar caixa empacotada / montar prateleira");
+        text_c(640,395,1,0xFFFFFFFF,"B  Soltar caixa empacotada no chao");
+        text_c(640,435,1,0xFFFFFFFF,"START  Abrir menu de pausa");
+        text_c(640,520,1,0xFFFFD36A,controls_return_settings ? "B ou START: voltar as configuracoes" : "B ou START: voltar ao jogo");
+    }
+    if (gs == GS_SETTINGS) {
+        char b[96];
+        r_rect(270,105,740,530,0xF0102030);
+        text_c(640,135,2,0xFFFFD36A,"CONFIGURACOES");
+        r_rect(350,190 + settings_sel * 105,580,72,0x7050A0D0);
+        snprintf(b,sizeof b,"Sensibilidade da camera: %.2fx",look_sensitivity);
+        text_c(640,215,1,0xFFFFFFFF,b);
+        text_c(640,245,1,0xFFC0C0C0,"Esquerda/Direita: diminuir/aumentar");
+        snprintf(b,sizeof b,"Inverter camera vertical: %s",invert_look_y ? "SIM" : "NAO");
+        text_c(640,320,1,0xFFFFFFFF,b);
+        text_c(640,350,1,0xFFC0C0C0,"Esquerda/Direita ou A: alternar");
+        text_c(640,425,1,0xFFFFFFFF,"Controles do Xbox 360");
+        text_c(640,455,1,0xFFC0C0C0,"A: abrir lista de comandos");
+        text_c(640,510,1,0xFFFFD36A,"Cima/Baixo: selecionar   A: abrir   B: voltar");
+    }
     if (gs == GS_TERM) draw_term();
     if (gs == GS_PAY) draw_pay();
     if (gs == GS_SUMMARY) draw_summary();

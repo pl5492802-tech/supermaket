@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(default C)
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR})
-add_executable(default ${SRC}/main.c ${SRC}/game.c ${SRC}/render.c ${SRC}/lobby_img.c ${SRC}/prod_img.c ${SRC}/milk3d.c ${SRC}/milk_tex.c ${SRC}/bread3d.c ${SRC}/bread_tex.c ${SRC}/cereal3d.c ${SRC}/cereal_tex.c ${SRC}/pasta3d.c ${SRC}/pasta_tex.c ${SRC}/juice3d.c ${SRC}/juice_tex.c ${SRC}/choco3d.c ${SRC}/choco_tex.c)
+add_executable(default ${SRC}/main.c ${SRC}/game.c ${SRC}/rede.c ${SRC}/amigos.c ${SRC}/render.c ${SRC}/lobby_img.c ${SRC}/prod_img.c ${SRC}/milk3d.c ${SRC}/milk_tex.c ${SRC}/bread3d.c ${SRC}/bread_tex.c ${SRC}/cereal3d.c ${SRC}/cereal_tex.c ${SRC}/pasta3d.c ${SRC}/pasta_tex.c ${SRC}/juice3d.c ${SRC}/juice_tex.c ${SRC}/choco3d.c ${SRC}/choco_tex.c ${SRC}/jogador1_tex.c ${SRC}/jogador2_tex.c)
 set_target_properties(default PROPERTIES C_STANDARD 17 C_EXTENSIONS ON)
 target_include_directories(default PRIVATE ${SRC})
 target_compile_options(default PRIVATE -O2 -ffast-math)
