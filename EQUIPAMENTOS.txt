@@ -1,0 +1,24 @@
+PACOTE DE EQUIPAMENTOS - SUPERMARKET360
+
+Arquivo recebido:
+pacote_equipamentos_loja.glb
+
+Objetos identificados pela estrutura interna do GLB:
+- Geladeira: corpo, portas 1/2/3 e vidros das portas
+- Prateleira dupla
+- Carrinho de compras: corpo e quatro rodas
+- Expositor de frutas
+
+Controle de duplicidade:
+- O expositor de frutas NAO sera incluido nas novas licencas porque o pacote de hortifruti anterior ja possui um expositor.
+- A Licenca 2 libera a geladeira.
+- A Licenca 3 libera a prateleira dupla e o carrinho de compras.
+
+Licencas no computador:
+- Licenca 2 - Geladeira: R$ 250,00; requisito nivel 3.
+- Licenca 3 - Equipamentos: R$ 350,00; requisito nivel 4.
+
+Importante:
+O renderizador atual do projeto e em C e nao importa GLB em tempo de jogo.
+O arquivo original foi preservado dentro do projeto como asset-fonte.
+As licencas e seus estados de compra aparecem no computador; a exibicao e o posicionamento dos modelos 3D na loja ainda exigem uma etapa de integracao do renderizador.

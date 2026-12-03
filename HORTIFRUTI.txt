@@ -1,0 +1,22 @@
+PACOTE HORTIFRUTI - SUPERMARKET360
+
+Arquivo original recebido nesta conversa:
+pacote_hortifruti_original.glb
+
+Conteudo identificado no GLB:
+- Expositor de frutas
+- 6 caixas de madeira para hortifruti
+- Macas vermelhas e verdes
+- Laranjas, peras, limoes e limoes verdes
+- Kiwis, ameixas, abacates e mangas
+- Melancia, abacaxi, cocos, uvas e bananas
+- Suporte elevado, cesta de vime, tigela de madeira e placa de precos
+
+Integracao atual:
+- A licenca 1 - Hortifruti aparece na tela Licencas do computador.
+- Custa R$ 150,00 e exige nivel 2.
+- Ao comprar, libera 8 produtos de frutas no catalogo de compras.
+- Os modelos GLB originais ficam guardados nesta pasta para a etapa de integracao 3D.
+
+Limitacao tecnica:
+O renderizador atual do jogo e um renderizador 3D por software em C e ainda nao importa cenas GLB diretamente. Por isso, os objetos do GLB estao incluidos como assets-fonte, mas ainda nao aparecem como modelos 3D posicionaveis dentro da loja.

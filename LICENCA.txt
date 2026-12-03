@@ -1,0 +1,7 @@
+Asset: Mounted Fluorescent Lights
+Source: Poly Haven
+Format: GLB
+License: CC0 1.0 Universal (public domain dedication)
+Source page: https://polyhaven.com/a/mounted_fluorescent_lights
+Original file retained in this folder.
+Integration note: the current Supermarket360 renderer is a custom software renderer and does not load GLB at runtime. The in-game fixtures are native low-poly geometry styled after this supplied model; the original GLB is preserved as the source asset.

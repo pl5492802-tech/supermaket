@@ -1,20 +1,20 @@
-DUBLAGEM DOS CLIENTES - SUPERMARKET 360
+PERSONAGEM PRINCIPAL - JOGADOR 1
 
-Clipes de voz em portugues brasileiro (WAV), gerados a partir das falas enviadas:
-- cliente_feminina_preco.wav — reclamacao de preco alto.
-- cliente_masculino_preco.wav — reclamacao de preco alto.
-- cliente_feminina_nao_encontrou.wav — produto nao encontrado.
-- cliente_masculino_nao_encontrou.wav — produto nao encontrado.
-- cliente_feminina_caixa.wav — fala no caixa.
-- cliente_masculino_caixa.wav — fala no caixa.
+Arquivo: jogador1_principal.png
+Origem: imagem de referencia enviada pelo usuario nesta conversa.
+Uso: textura frontal com transparencia compilada em jogador1_tex.c e desenhada
+como billboard no mundo 3D para representar o jogador remoto durante uma sala online.
 
-Nao foram adicionadas falas de saudacao, agradecimento ou despedida.
-IMPORTANTE: os arquivos WAV estao organizados nesta pasta, mas o codigo do jogo
-ainda nao conecta esses arquivos aos eventos dos NPCs; portanto, eles nao tocam
-automaticamente durante a partida.
+Limitacao tecnica: o projeto atual usa renderizador 3D por software e nao carrega
+malhas GLB articuladas em tempo de execucao. Esta integracao preserva a aparencia
+frontal da imagem, mas nao fornece esqueleto, animacao 3D, costas ou laterais reais.
+O arquivo GLB plano nao e usado como malha articulada.
 
-REGRA DE PRECO:
-Os clientes so compram um produto quando o preco da prateleira e igual ou inferior
-ao preco medio de mercado cadastrado para aquele produto. Se estiver acima, recusam
-o item e exibem uma reclamacao na mensagem do jogo. Se nao comprarem nenhum item,
-vao embora; se tiverem outros itens com preco aceitavel, continuam as compras.
+
+PERSONAGEM DO JOGADOR 2
+
+Arquivo: jogador2_principal.png
+Origem: segunda imagem de referencia enviada pelo usuario nesta conversa.
+Uso: textura frontal transparente compilada em jogador2_tex.c e desenhada como billboard no mundo para representar o segundo jogador remoto.
+Arquivo GLB: jogador2_principal_billboard.glb (plano texturizado, nao articulado).
+Limitacao: o renderizador atual nao importa malhas GLB articuladas em tempo de execucao; sem esqueleto ou animacoes 3D.
